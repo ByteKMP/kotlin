@@ -103,7 +103,8 @@ internal abstract class KotlinNativeToolRunner(
 
     final override val displayName get() = toolName
 
-    final override val mainClass get() = "org.jetbrains.kotlin.cli.utilities.MainKt"
+    var providerMainClass: String? = null
+    final override val mainClass get() = providerMainClass ?: "org.jetbrains.kotlin.cli.utilities.MainKt"
     final override val daemonEntryPoint
         get() = if (!settings.useXcodeMessageStyle) "daemonMain" else "daemonMainWithXcodeRenderer"
 
@@ -137,7 +138,13 @@ internal abstract class KotlinNativeToolRunner(
     // TODO: can't we use this for other implementations too?
     final override val isolatedClassLoaderCacheKey get() = IsolatedClassLoaderCacheKey(classpath)
 
-    override fun transformArgs(args: List<String>) = listOf(toolName) + args
+    override fun transformArgs(args: List<String>): List<String> {
+        if (providerMainClass == null) {
+            return listOf(toolName) + args
+        } else {
+            return args
+        }
+    }
 
     final override fun getCustomJvmArgs() = settings.jvmArgs
 

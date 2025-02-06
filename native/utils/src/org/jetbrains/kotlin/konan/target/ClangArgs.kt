@@ -226,7 +226,10 @@ sealed class ClangArgs(
             // See e.g. http://lists.llvm.org/pipermail/cfe-dev/2013-November/033680.html
             // We workaround the problem with -isystem flag below.
             // TODO: Revise after update to LLVM 10.
-            listOf("-isystem", "$absoluteLlvmHome/lib/clang/${configurables.llvmVersion}/include")
+        when (configurables) {
+            is OhOsConfigurables -> emptyList()
+            else -> listOf("-isystem", "$absoluteLlvmHome/lib/clang/${configurables.llvmVersion}/include")
+        }
 
     /**
      * libclang args for plain C and Objective-C.
@@ -242,7 +245,13 @@ sealed class ClangArgs(
      * Note that it's different from [clangXXArgs].
      */
     val libclangXXArgs: List<String> =
-            libclangSpecificArgs + clangXXArgs
+        libclangSpecificArgs + clangXXArgs + when (configurables) {
+            is OhOsConfigurables -> arrayOf(
+                "-isystem",
+                "${absoluteLlvmHome}/include/libcxx-ohos/include/c++/v1"
+            )
+            else -> emptyArray()
+        }
 
     private val targetClangCmd
             = listOf("${absoluteLlvmHome}/bin/clang") + clangArgs

@@ -51,15 +51,14 @@ interface LldFlags : TargetableExternalStorage {
 
 interface Configurables : TargetableExternalStorage, RelocationModeFlags {
 
-    val host: KonanTarget
     val target: KonanTarget
     val targetTriple: TargetTriple
         get() = targetString("targetTriple")
                 ?.let(TargetTriple.Companion::fromString)
                 ?: error("quadruple for $target is not set.")
 
-    val llvmHome get() = hostTargetStringOrHostString("llvmHome")
-    val llvmVersion get() = hostTargetStringOrHostString("llvmVersion")
+    val llvmHome get() = hostString("llvmHome")
+    val llvmVersion get() = hostString("llvmVersion")
     val libffiDir get() = hostString("libffiDir")
 
     val cacheableTargets get() = hostList("cacheableTargets")
@@ -69,8 +68,9 @@ interface Configurables : TargetableExternalStorage, RelocationModeFlags {
     val linkerOptimizationFlags get() = targetList("linkerOptimizationFlags")
     val linkerKonanFlags get() = targetList("linkerKonanFlags")
     val linkerNoDebugFlags get() = targetList("linkerNoDebugFlags")
+    val linkerDebugFlags get() = targetList("linkerDebugFlags")
     val linkerDynamicFlags get() = targetList("linkerDynamicFlags")
-    val targetSysRoot get() = hostTargetStringOrTargetString("targetSysRoot")
+    val targetSysRoot get() = targetString("targetSysRoot")
 
     // Notice: these ones are host-target.
     val targetToolchain get() = hostTargetString("targetToolchain")
@@ -104,17 +104,6 @@ interface AppleConfigurables : Configurables, ClangFlags {
     val absoluteAdditionalToolsDir get() = absolute(additionalToolsDir)
 }
 
-// macos
-class AppleConfigurablesForTargetToolchain(appleConfigurables: AppleConfigurables, private val targetConfigurables: Configurables) :
-    AppleConfigurables by appleConfigurables {
-    override val llvmHome: String?
-        get() = targetConfigurables.llvmHome
-    override val absoluteLlvmHome: String
-        get() = targetConfigurables.absoluteLlvmHome
-    override val llvmVersion: String?
-        get() = targetConfigurables.llvmVersion
-}
-
 interface MingwConfigurables : Configurables, ClangFlags {
     val linker get() = hostTargetString("linker")!!
     val absoluteLinker get() = absolute(linker)
@@ -124,25 +113,6 @@ interface MingwConfigurables : Configurables, ClangFlags {
 
     val windowsKitParts get() = hostString("windowsKitParts")!!
     val msvcParts get() = hostString("msvcParts")!!
-}
-
-// windows
-class MingwConfigurablesForTargetToolchain(hostConfigurables: MingwConfigurables, private val toolsChainsConfigurables: Configurables) :
-    MingwConfigurables by hostConfigurables {
-    override val llvmHome: String?
-        get() = toolsChainsConfigurables.llvmHome
-    override val absoluteLlvmHome: String
-        get() = toolsChainsConfigurables.absoluteLlvmHome
-    override val llvmVersion: String?
-        get() = toolsChainsConfigurables.llvmVersion
-    override val targetSysRoot: String?
-        get() = toolsChainsConfigurables.targetSysRoot
-    override val absoluteTargetSysRoot: String
-        get() = toolsChainsConfigurables.absoluteTargetSysRoot
-    override val targetToolchain: String?
-        get() = toolsChainsConfigurables.targetToolchain
-    override val absoluteTargetToolchain: String
-        get() = toolsChainsConfigurables.absoluteTargetToolchain
 }
 
 interface GccConfigurables : Configurables, ClangFlags {
@@ -159,25 +129,6 @@ interface GccConfigurables : Configurables, ClangFlags {
     val absoluteLinker get() = absolute(linker)
 
     val linkerGccFlags get() = targetList("linkerGccFlags")
-}
-
-// linux
-class GccConfigurablesForTargetToolchain(hostConfigurables: GccConfigurables, private val toolsChainsConfigurables: Configurables) :
-    GccConfigurables by hostConfigurables {
-    override val llvmHome: String?
-        get() = toolsChainsConfigurables.llvmHome
-    override val absoluteLlvmHome: String
-        get() = toolsChainsConfigurables.absoluteLlvmHome
-    override val llvmVersion: String?
-        get() = toolsChainsConfigurables.llvmVersion
-    override val targetSysRoot: String?
-        get() = toolsChainsConfigurables.targetSysRoot
-    override val absoluteTargetSysRoot: String
-        get() = toolsChainsConfigurables.absoluteTargetSysRoot
-    override val targetToolchain: String?
-        get() = toolsChainsConfigurables.targetToolchain
-    override val absoluteTargetToolchain: String
-        get() = toolsChainsConfigurables.absoluteTargetToolchain
 }
 
 interface OhOsConfigurables : Configurables, ClangFlags {

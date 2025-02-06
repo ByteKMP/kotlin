@@ -64,12 +64,6 @@ class PlatformManager private constructor(private val serialized: Serialized) :
 
     private fun writeReplace(): Any = serialized
 
-    // 一个特殊的配置，用于在用宿主的配置参数，但是 llvm / sysroot 使用目标的
-    // 主要用于编译 Kotlin 编译器本身的一些场景使用
-    // 比如预编译 Mac 下 llvm cinterop 库时，Target 是 Mac，应该编译 ohos && mac 的 llvm 库
-    fun hostPlatformUseTargetToolChain(target: KonanTarget): Platform =
-        Platform(configurablesUseSpecificToolChains(hostPlatform.configurables, this.platform(target).configurables))
-
     /**
      * This class inherits Serializable to put it into a `org.gradle.api.provider.Property`, which is necessary in kotlin.git build.
      * It is not necessary to maintain the stable and predictably changing `serialVersionUUID` for this class (read below why).

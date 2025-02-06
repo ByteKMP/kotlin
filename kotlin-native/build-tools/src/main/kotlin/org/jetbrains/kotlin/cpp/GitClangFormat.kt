@@ -53,8 +53,8 @@ abstract class GitClangFormat : DefaultTask() {
 
     @TaskAction
     fun run() {
-        val gitClangFormat = platformManager.resolveLlvmUtility("host","git-clang-format")
-        val clangFormat = platformManager.resolveLlvmUtility("host","clang-format")
+        val gitClangFormat = platformManager.resolveLlvmUtility("git-clang-format")
+        val clangFormat = platformManager.resolveLlvmUtility("clang-format")
         val parent = this.parent.get()
         val directory = this.directory.get()
         val interactive = this.interactive.get()

@@ -47,7 +47,11 @@ public:
     // Called by the GC thread.
     void updateBoundaries(size_t aliveBytes) noexcept {
         if (config_.autoTune.load()) {
-            double targetHeapBytes = static_cast<double>(aliveBytes) / config_.targetHeapUtilization;
+            double oldTargetHeapSize = config_.targetHeapBytes.load(std::memory_order_relaxed);
+            double threshold1 = static_cast<double>(aliveBytes) / config_.targetHeapUtilization;
+            double threshold2 = oldTargetHeapSize / config_.targetHeapUtilization;
+            // double targetHeapBytes = static_cast<double>(aliveBytes) / config_.targetHeapUtilization;
+            double targetHeapBytes = (threshold1 + threshold2) / 2;
             if (!std::isfinite(targetHeapBytes)) {
                 // This shouldn't happen in practice: targetHeapUtilization is in (0, 1]. But in case it does, don't touch anything.
                 return;

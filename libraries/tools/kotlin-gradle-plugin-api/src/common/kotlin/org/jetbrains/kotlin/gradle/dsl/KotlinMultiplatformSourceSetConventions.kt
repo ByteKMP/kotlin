@@ -501,6 +501,52 @@ interface KotlinMultiplatformSourceSetConventions {
      */
     val NamedDomainObjectContainer<KotlinSourceSet>.androidNativeTest: NamedDomainObjectProvider<KotlinSourceSet>
 
+    /**
+     * Static accessor for shared kotlin Source Set between all declared ohos Native targets.
+     * Declare at least one of the targets mentioned above to access this source set.
+     * If no targets were declared, accessing this source set will cause a runtime error during configuration time.
+     *
+     * Sample:
+     *
+     * ```kotlin
+     * kotlin {
+     *    ohosArm64()
+     *
+     *    sourceSets {
+     *      ohosMain.dependencies {
+     *          // Add androidNativeMain dependencies here
+     *      }
+     *    }
+     * }
+     * ```
+     *
+     * @since 1.9.20
+     */
+    val NamedDomainObjectContainer<KotlinSourceSet>.ohosMain: NamedDomainObjectProvider<KotlinSourceSet>
+
+    /**
+     * Static accessor for shared kotlin Source Set between all declared ohos Native targets.
+     * Declare at least one of the targets mentioned above to access this source set.
+     * If no targets were declared, accessing this source set will cause a runtime error during configuration time.
+     *
+     * Sample:
+     *
+     * ```kotlin
+     * kotlin {
+     *    ohosArm64()
+     *
+     *    sourceSets {
+     *      ohosMain.dependencies {
+     *          // Add androidNativeMain dependencies here
+     *      }
+     *    }
+     * }
+     * ```
+     *
+     * @since 1.9.20
+     */
+    val NamedDomainObjectContainer<KotlinSourceSet>.ohosTest: NamedDomainObjectProvider<KotlinSourceSet>
+
     // endregion
 
     // region Non-Native Source Set Accessors

@@ -1,0 +1,13 @@
+depends = posix
+package = platform.ohos.ffrt
+headers = stdbool.h \
+          ffrt/condition_variable.h \
+          ffrt/loop.h \
+          ffrt/mutex.h \
+          ffrt/queue.h \
+          ffrt/sleep.h \
+          ffrt/task.h \
+          ffrt/timer.h \
+          ffrt/type_def.h
+compilerOpts = -D_ANSI_SOURCE -D_POSIX_C_SOURCE=199309 -D_BSD_SOURCE -D_XOPEN_SOURCE=700
+linkerOpts = -lffrt.z

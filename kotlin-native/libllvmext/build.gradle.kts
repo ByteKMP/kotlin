@@ -18,7 +18,6 @@ import org.jetbrains.kotlin.tools.lib
 import org.jetbrains.kotlin.*
 import org.jetbrains.kotlin.konan.target.Family.*
 import org.jetbrains.kotlin.konan.target.HostManager
-import org.jetbrains.kotlin.konan.target.KonanTarget
 
 plugins {
     id("kotlin.native.build-tools-conventions")
@@ -28,25 +27,20 @@ plugins {
 
 native {
     val obj = if (HostManager.hostIsMingw) "obj" else "o"
-    val llvmDirOhOs = targetPlatform(KonanTarget.OHOS_ARM64).absoluteLlvmHome
-
     val cxxflags = mutableListOf(
         "--std=c++17",
-        "-I${llvmDirOhOs}/include",
+        "-I${llvmDir}/include",
         "-Isrc/main/include"
     )
     when (org.jetbrains.kotlin.konan.target.HostManager.host.family) {
         LINUX -> {
             cxxflags.addAll(listOf("-DKONAN_LINUX=1"))
-            cxxflags.addAll(listOf("-DKONAN_IGNORE_WEBASSEMBLY=1"))
         }
         MINGW -> {
             cxxflags += "-DKONAN_WINDOWS=1"
-            cxxflags += "-DKONAN_IGNORE_WEBASSEMBLY=1"
         }
         OSX -> {
             cxxflags += "-DKONAN_MACOS=1"
-            cxxflags += "-DKONAN_IGNORE_WEBASSEMBLY=1"
         }
         else -> Unit
     }
@@ -55,6 +49,7 @@ native {
             tool(*hostPlatform.clangForJni.clangCXX("").toTypedArray())
             flags(*cxxflags.toTypedArray(), "-c", "-o", ruleOut(), ruleInFirst())
         }
+
     }
     sourceSet {
         "main" {

@@ -80,6 +80,21 @@ internal class Linker(
         return result
     }
 
+    private fun asLinkerArgs(konanTarget: KonanTarget, binaries: List<String>): List<String> {
+        val dynamicPrefix = konanTarget.family.dynamicPrefix
+        val dynamicSuffix = konanTarget.family.dynamicSuffix
+        val validLibraries = binaries.filter { it.endsWith(".${dynamicSuffix}") }
+                .map { File(it) }
+                .filter { it.name.startsWith(dynamicPrefix) }
+
+        return validLibraries.flatMap {
+            listOf(
+                    "-L${it.parentFile.canonicalPath}",
+                    "-l${it.name.removePrefix(dynamicPrefix).removeSuffix(".${dynamicSuffix}")}"
+            )
+        }
+    }
+
     private fun runLinker(
             outputFile: String,
             objectFiles: List<ObjectFile>,
@@ -131,9 +146,13 @@ internal class Linker(
         }
         File(executable).delete()
 
+        // add dynamic libraries linker args from klib include dir.
+        val linkerArgsForDynamicLibs = asLinkerArgs(config.target, includedBinaries)
+
         val linkerArgs = asLinkerArgs(config.configuration.getNotNull(KonanConfigKeys.LINKER_ARGS)) +
                 caches.dynamic +
-                libraryProvidedLinkerFlags + additionalLinkerArgs
+                libraryProvidedLinkerFlags + additionalLinkerArgs +
+                linkerArgsForDynamicLibs
 
         return with(linker) {
             LinkerArguments(

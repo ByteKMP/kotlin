@@ -29,9 +29,6 @@ interface TargetableExternalStorage {
     fun hostList(key: String): List<String>
     fun hostTargetString(key: String): String?
     fun hostTargetList(key: String): List<String>
-    fun hostTargetStringOrHostString(key: String): String?
-    fun hostTargetListOrHostList(key: String): List<String>
-    fun hostTargetStringOrTargetString(key: String): String?
     fun absolute(value: String?): String
     fun downloadDependencies()
 }
@@ -40,7 +37,7 @@ abstract class KonanPropertiesLoader(
     override val target: KonanTarget,
     val properties: Properties,
     private val dependenciesRoot: String?,
-    override val host: KonanTarget = HostManager.host,
+    private val host: KonanTarget = HostManager.host,
     private val progressCallback: ProgressCallback,
 ) : Configurables {
 
@@ -88,9 +85,6 @@ abstract class KonanPropertiesLoader(
     override fun hostList(key: String): List<String> = properties.hostList(key, host)
     override fun hostTargetString(key: String): String? = properties.hostTargetString(key, target, host)
     override fun hostTargetList(key: String): List<String> = properties.hostTargetList(key, target, host)
-    override fun hostTargetStringOrHostString(key: String): String? = hostTargetString(key) ?: hostString(key)
-    override fun hostTargetListOrHostList(key: String): List<String> = hostTargetList(key).takeIf { it.isNotEmpty() } ?: hostList(key)
-    override fun hostTargetStringOrTargetString(key: String): String? = hostTargetString(key) ?: targetString(key)
 
     override fun absolute(value: String?): String =
         dependencyProcessor!!.resolve(value!!).absolutePath

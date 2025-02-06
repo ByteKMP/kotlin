@@ -472,10 +472,28 @@ class OhosBasedLinker(targetProperties: OhOsConfigurables)
 
     override fun filterStaticLibraries(binaries: List<String>) = binaries.filter { it.isUnixStaticLib }
 
+    private fun ohosStaticGnuArCommands(ar: String, executable: ExecutableFile,
+                                        objectFiles: List<ObjectFile>, libraries: List<String>) = when {
+        HostManager.hostIsLinux || HostManager.hostIsMac -> listOfNotNull(
+            Command(ar, "rcs", executable).apply {
+                +objectFiles
+            },
+            if (libraries.isNotEmpty()) Command("/bin/sh", "-c").apply {
+                +"printf 'create $executable\\naddlib $executable\\n${libraries.map { "addlib $it" }.joinToString("\\n")}\\nsave\\nend' | $ar -M"
+            } else null)
+        else -> TODO("Unsupported host ${HostManager.host}")
+    }
+
     override fun LinkerArguments.finalLinkCommands(): List<Command> {
-        require(kind == LinkerOutputKind.DYNAMIC_LIBRARY) {
-            "OHOS only support Dynamic library"
+        if (kind == LinkerOutputKind.STATIC_LIBRARY) {
+            require(sanitizer == null) {
+                "Sanitizers are unsupported"
+            }
+            return ohosStaticGnuArCommands(ar, executable, objectFiles, libraries)
         }
+//        require(kind == LinkerOutputKind.DYNAMIC_LIBRARY) {
+//            "OHOS only support Dynamic library"
+//        }
         val dynamic = true
 //        val crtPrefix = "$absoluteTargetSysRoot/$crtFilesLocation"
         // TODO: Can we extract more to the konan.configurables?
@@ -501,6 +519,7 @@ class OhosBasedLinker(targetProperties: OhOsConfigurables)
             +"--hash-style=gnu"
             +specificLibs
             if (optimize) +linkerOptimizationFlags
+            if (debug) +linkerDebugFlags
             if (!debug) +linkerNoDebugFlags
             if (dynamic) +linkerDynamicFlags
             +objectFiles

@@ -393,6 +393,8 @@ private fun processCLib(
     manifestAddend?.parentFile?.mkdirs()
     manifestAddend?.let { def.manifestAddendProperties.storeProperties(it) }
 
+    val skipLd = cinteropArguments.compilerOption.any { it == "-DBytedanceCinterop_ld=false" }
+
     val compilerArgs = stubIrContext.libraryForCStubs.compilerArgs.toTypedArray()
     val nativeOutputPath: String = when (flavor) {
         KotlinPlatform.JVM -> {
@@ -408,7 +410,9 @@ private fun processCLib(
             val linkerCmd = arrayOf(linker,
                     outOFile.absolutePath, "-shared", "-o", outLib.absolutePath,
                     *linkerOpts)
-            runCmd(linkerCmd, verbose)
+            if (!skipLd) {
+                runCmd(linkerCmd, verbose)
+            }
             outOFile.absolutePath
         }
         KotlinPlatform.NATIVE -> {
@@ -421,7 +425,9 @@ private fun processCLib(
             outLib.absolutePath
         }
     }
-
+    if (skipLd) {
+        return null
+    }
     val compiledFiles = compileSources(nativeLibsDir, tool, cinteropArguments)
 
     return when (stubIrOutput) {

@@ -55,23 +55,58 @@ open class Command(initialCommand: List<String>, val redirectInputFile: File? = 
     }
 
     open fun runProcess(): Int {
-        stdError = emptyList()
-        val builder = ProcessBuilder(command)
+        val args = this.args;
+        // 参数过多时会超限导致调用错误，必须用文件方式调用
+        if (args.size > 200) {
+            stdError = emptyList()
+            // 创建临时文件
+            val tempFile = Files.createTempFile("args", ".txt").toFile()
+            tempFile.deleteOnExit()
 
-        builder.redirectOutput(Redirect.INHERIT)
-        if (redirectInputFile == null) {
-          builder.redirectInput(Redirect.INHERIT)
+            try {
+                // 将参数写入临时文件，每个参数占一行
+                tempFile.writeText(args.joinToString("\n"))
+                // 修改命令，使其从临时文件读取参数
+                val modifiedCommand = mutableListOf(command[0], "@${tempFile.absolutePath}")
+                val builder = ProcessBuilder(modifiedCommand)
+
+                builder.redirectOutput(Redirect.INHERIT)
+                if (redirectInputFile == null) {
+                    builder.redirectInput(Redirect.INHERIT)
+                } else {
+                    builder.redirectInput(redirectInputFile)
+                }
+
+                val process = builder.start()
+
+                val reader = BufferedReader(InputStreamReader(process.errorStream))
+                stdError = reader.readLines()
+
+                val exitCode = process.waitFor()
+                return exitCode
+            } finally {
+                // 删除临时文件
+                tempFile.delete()
+            }
         } else {
-          builder.redirectInput(redirectInputFile)
+            stdError = emptyList()
+            val builder = ProcessBuilder(command)
+
+            builder.redirectOutput(Redirect.INHERIT)
+            if (redirectInputFile == null) {
+                builder.redirectInput(Redirect.INHERIT)
+            } else {
+                builder.redirectInput(redirectInputFile)
+            }
+
+            val process = builder.start()
+
+            val reader = BufferedReader(InputStreamReader(process.errorStream))
+            stdError = reader.readLines()
+
+            val exitCode = process.waitFor()
+            return exitCode
         }
-
-        val process = builder.start()
-
-        val reader = BufferedReader(InputStreamReader(process.errorStream))
-        stdError = reader.readLines()
-
-        val exitCode = process.waitFor()
-        return exitCode
     }
 
     open fun execute() {

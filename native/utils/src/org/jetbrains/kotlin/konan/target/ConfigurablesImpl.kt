@@ -34,37 +34,6 @@ class OhOsConfigurablesImpl(target: KonanTarget, properties: Properties, depende
 //        get() = super.dependencies + listOfNotNull(emulatorDependency)
 }
 
-
-// 一个特殊的配置，用于在用宿主的配置参数，但是 llvm / sysroot 使用目标的
-// 主要用于编译 Kotlin 编译器本身的一些场景使用
-// 比如预编译 llvm cinterop 库时，应该使用 ohos 的 llvm
-class ConfigurablesUseSpecificToolChains(configurables: Configurables, private val toolsChainsConfigurables: Configurables) :
-    Configurables by configurables {
-    override val llvmHome: String?
-        get() = toolsChainsConfigurables.llvmHome
-    override val absoluteLlvmHome: String
-        get() = toolsChainsConfigurables.absoluteLlvmHome
-    override val llvmVersion: String?
-        get() = toolsChainsConfigurables.llvmVersion
-    override val targetSysRoot: String?
-        get() = toolsChainsConfigurables.targetSysRoot
-    override val absoluteTargetSysRoot: String
-        get() = toolsChainsConfigurables.absoluteTargetSysRoot
-    override val targetToolchain: String?
-        get() = toolsChainsConfigurables.targetToolchain
-    override val absoluteTargetToolchain: String
-        get() = toolsChainsConfigurables.absoluteTargetToolchain
-}
-
-fun configurablesUseSpecificToolChains(hostConfigurables: Configurables, toolsChainsConfigurables: Configurables): Configurables {
-    return when(hostConfigurables) {
-        is AppleConfigurables -> AppleConfigurablesForTargetToolchain(hostConfigurables, toolsChainsConfigurables)
-        is GccConfigurables -> GccConfigurablesForTargetToolchain(hostConfigurables, toolsChainsConfigurables)
-        is MingwConfigurablesForTargetToolchain -> MingwConfigurablesForTargetToolchain(hostConfigurables, toolsChainsConfigurables)
-        else -> ConfigurablesUseSpecificToolChains(hostConfigurables, toolsChainsConfigurables)
-    }
-}
-
 fun loadConfigurables(
     target: KonanTarget,
     properties: Properties,
