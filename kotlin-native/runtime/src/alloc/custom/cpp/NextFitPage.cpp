@@ -69,6 +69,9 @@ bool NextFitPage::Sweep(GCSweepScope& sweepHandle, FinalizerQueue& finalizerQueu
             memset(next, 0, sizeof(*next));
         }
         if (block->size_ > maxBlock->size_) maxBlock = block;
+//#if(defined(KONAN_OHOS))
+        block->ReleasePages();
+//#endif
     }
     curBlock_ = maxBlock;
 

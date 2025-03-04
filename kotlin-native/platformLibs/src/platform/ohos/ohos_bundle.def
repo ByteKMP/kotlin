@@ -1,0 +1,5 @@
+depends = posix
+package = platform.ohos.bundle
+headers = bundle/native_interface_bundle.h
+compilerOpts = -D_ANSI_SOURCE -D_POSIX_C_SOURCE=200809 -D_BSD_SOURCE -D_XOPEN_SOURCE=700
+linkerOpts = -lbundle_ndk.z

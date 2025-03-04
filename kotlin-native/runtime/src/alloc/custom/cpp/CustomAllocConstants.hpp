@@ -15,8 +15,8 @@
 
 inline constexpr const size_t KiB = 1024;
 
-inline constexpr const size_t FIXED_BLOCK_PAGE_SIZE = (256 * KiB);
-inline constexpr const int FIXED_BLOCK_PAGE_MAX_BLOCK_SIZE = 128;
+inline constexpr const size_t FIXED_BLOCK_PAGE_SIZE = (64 * KiB);
+inline constexpr const int FIXED_BLOCK_PAGE_MAX_BLOCK_SIZE = 16;
 inline constexpr const size_t FIXED_BLOCK_PAGE_CELL_COUNT =
         ((FIXED_BLOCK_PAGE_SIZE - sizeof(kotlin::alloc::FixedBlockPage)) / sizeof(kotlin::alloc::FixedBlockCell));
 

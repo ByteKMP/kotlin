@@ -64,6 +64,13 @@ NO_INLINE OBJ_GETTER0(Kotlin_getCurrentStackTrace) {
     RETURN_OBJ(result);
 }
 
+NO_INLINE OBJ_GETTER0(Kotlin_getEmptyStackTrace) {
+    ObjHolder resultHolder;
+    // 直接创建大小为0的数组，不收集任何堆栈信息。
+    ObjHeader* result = AllocArrayInstance(theNativePtrArrayTypeInfo, 0, resultHolder.slot());
+    RETURN_OBJ(result);
+}
+
 OBJ_GETTER(Kotlin_getStackTraceStrings, KConstRef stackTrace) {
     const KNativePtr* array = PrimitiveArrayAddressOfElementAt<KNativePtr>(stackTrace->array(), 0);
     size_t size = stackTrace->array()->count_;

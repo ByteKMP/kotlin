@@ -31,7 +31,7 @@ tarball=$TARBALL_xcode
 echo "Packing toolchain $OUT/$tarball.tar.gz..."
 $SHELL -c "tar czf $OUT/$tarball.tar.gz -C $t -s '/^\./$tarball/HS'  ."
 
-t=`xcrun -f bitcode-build-tool`
+t=`xcrun -f bitcode-build-tool --sdk macosx`
 t=`dirname $t`
 t=`grealpath $t/..`
 tarball=$TARBALL_xcode_addon

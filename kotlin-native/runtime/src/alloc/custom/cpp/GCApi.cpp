@@ -13,6 +13,11 @@
 
 #ifndef KONAN_WINDOWS
 #include <sys/mman.h>
+#include <unistd.h>
+#endif
+
+#if KONAN_LINUX || KONAN_OHOS
+#include <sys/prctl.h>
 #endif
 
 #include "CompilerConstants.hpp"
@@ -107,6 +112,7 @@ void* SafeAlloc(uint64_t size) noexcept {
         RuntimeFail("mmap is not available on mingw");
 #elif KONAN_LINUX || KONAN_OHOS
         memory = mmap(nullptr, size, PROT_WRITE | PROT_READ, MAP_ANONYMOUS | MAP_PRIVATE | MAP_NORESERVE | MAP_POPULATE, -1, 0);
+        prctl(0x53564d41, 0, memory, size, "kotlin_native_heap_");
         error = memory == MAP_FAILED;
 #else
         memory = mmap(nullptr, size, PROT_WRITE | PROT_READ, MAP_ANONYMOUS | MAP_PRIVATE | MAP_NORESERVE, -1, 0);
@@ -140,5 +146,29 @@ void Free(void* ptr, size_t size) noexcept {
 size_t GetAllocatedBytes() noexcept {
     return allocatedBytesCounter.load(std::memory_order_relaxed);
 }
+
+//#if(defined(KONAN_OHOS))
+#ifndef KONAN_WINDOWS
+static uintptr_t kPageSize = sysconf(_SC_PAGESIZE);
+#endif
+
+void ZeroAndReleasePages(void* address, size_t length) noexcept {
+#ifdef KONAN_WINDOWS
+#else
+    if (length <= 0) {
+        return;
+    }
+    uint8_t* const mem_begin = reinterpret_cast<uint8_t*>(address);
+    uint8_t* const mem_end = mem_begin + length;
+    uint8_t* const page_begin = reinterpret_cast<uint8_t*>(RoundUp(reinterpret_cast<uintptr_t>(mem_begin), kPageSize));
+    uint8_t* const page_end = reinterpret_cast<uint8_t*>(RoundDown(reinterpret_cast<uintptr_t>(mem_end), kPageSize));
+    if (page_begin >= page_end) {
+        // No possible area to madvise.
+    } else {
+        madvise(page_begin, page_end - page_begin, MADV_DONTNEED);
+    }
+#endif
+}
+//#endif
 
 } // namespace kotlin::alloc

@@ -71,8 +71,10 @@ void consoleWriteUtf8(const char* utf8, uint32_t sizeBytes) {
     ::write(STDOUT_FILENO, utf8, sizeBytes);
   }
 #elif KONAN_OHOS
+  if (kotlin::compiler::shouldContainDebugInfo()) {
     OH_LOG_Print(LOG_APP, LOG_INFO, 0x9998, "Konan", "%{public}s", utf8);
     ::write(STDOUT_FILENO, utf8, sizeBytes);
+  }
 #else
   ::write(STDOUT_FILENO, utf8, sizeBytes);
 #endif
@@ -87,8 +89,10 @@ void consoleErrorUtf8(const char* utf8, uint32_t sizeBytes) {
     ::write(STDERR_FILENO, utf8, sizeBytes);
   }
 #elif KONAN_OHOS
-  OH_LOG_Print(LOG_APP, LOG_ERROR, 0x9998, "Konan", "%{public}s", utf8);
-  ::write(STDERR_FILENO, utf8, sizeBytes);
+//  if (kotlin::compiler::shouldContainDebugInfo()) {
+    OH_LOG_Print(LOG_APP, LOG_ERROR, 0x9998, "Konan", "%{public}s", utf8);
+    ::write(STDERR_FILENO, utf8, sizeBytes);
+//  }
 #else
   ::write(STDERR_FILENO, utf8, sizeBytes);
 #endif

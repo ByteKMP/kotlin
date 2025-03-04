@@ -101,7 +101,7 @@ internal class CurrentXcode : Xcode {
     }
 
     override val additionalTools: String by lazy {
-        val bitcodeBuildToolPath = xcrun("-f", "bitcode-build-tool")
+        val bitcodeBuildToolPath = xcrun("-f", "bitcode-build-tool", "--sdk", "macosx")
         File(bitcodeBuildToolPath).parentFile.parentFile.absolutePath
     }
 

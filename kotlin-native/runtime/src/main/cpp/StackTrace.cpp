@@ -4,6 +4,7 @@
  */
 
 #include "StackTrace.hpp"
+#include <StackTraceOhos.h>
 
 #if USE_GCC_UNWIND
 // GCC unwinder for backtrace.
@@ -31,6 +32,8 @@
 #include "Types.h"
 
 #include "utf8.h"
+//用作so首地址缓存，鸿蒙会用到
+HashTable* table = nullptr;
 
 using namespace kotlin;
 
@@ -195,6 +198,57 @@ NO_INLINE size_t kotlin::internal::GetCurrentStackTrace(size_t skipFrames, std_s
 #include <dlfcn.h>
 #endif
 
+//鸿蒙的打印堆栈逻辑
+#if(defined(KONAN_OHOS))
+__attribute__((format(printf, 6, 7)))
+static size_t snprintf_with_addr(char* buf, size_t size, size_t frame, const void* addr, bool is_inline, const char *format, ...) {
+    std_support::span<char> buffer{buf, size};
+    const char* image = "???";
+    const char* so_path = "???";
+
+#if __has_include("dlfcn.h")
+    Dl_info info;
+    memset(&info, 0, sizeof(info));
+    dladdr(addr, &info);
+
+    if (info.dli_fname) {
+        so_path = info.dli_fname;
+        const char* tmp = strrchr(info.dli_fname, '/');
+        if (tmp == nullptr) {
+            image = info.dli_fname;
+        } else {
+            image = tmp + 1;
+        }
+    }
+#endif
+
+    unsigned long long so_first_addr_in_memory = -1;
+    if (ht_exists(table, image) == 1) {
+        so_first_addr_in_memory = ht_get(table, image);
+    } else {
+        char *path = get_maps_path();
+        so_first_addr_in_memory = get_pc_backtrace_to_tombstone(path, image);
+        ht_set(table, image, so_first_addr_in_memory);
+    }
+    unsigned long long addressValue = (unsigned long long)addr;
+    if ( so_first_addr_in_memory != (unsigned long long ) -1 && addressValue >= so_first_addr_in_memory) {
+        addressValue = addressValue - so_first_addr_in_memory;
+    }
+    addr = (const void*)addressValue;
+    char str[17]; // 用于存储转换后的字符串，需要 16 个字符加上字符串结束符 '\0'
+    snprintf(str, sizeof(str),"%016llx", addressValue);
+    buffer = FormatToSpan(buffer, "%zu pc %s %-35s", (unsigned long)frame, str, so_path);
+    if (is_inline) {
+        buffer = FormatToSpan(buffer, "[inlined] ");
+    }
+    std::va_list args;
+    va_start(args, format);
+    buffer = VFormatToSpan(buffer, format, args);
+    va_end(args);
+    return size - buffer.size();
+}
+#else
+//非鸿蒙的打印堆栈逻辑
 __attribute__((format(printf, 6, 7)))
 static size_t snprintf_with_addr(char* buf, size_t size, size_t frame, const void* addr, bool is_inline, const char *format, ...) {
     std_support::span<char> buffer{buf, size};
@@ -231,6 +285,7 @@ static size_t snprintf_with_addr(char* buf, size_t size, size_t frame, const voi
     return size - buffer.size();
 }
 
+#endif
 
 /*
  * This is hack for better traces.
@@ -240,18 +295,23 @@ static size_t snprintf_with_addr(char* buf, size_t size, size_t frame, const voi
  * For honest solution, we should distinguish backtrace symbols got from signal handlers frames, ordinary frames,
  * and addresses got from somewhere else. But for now, we assume all addresses are ordinary backtrace frames.
  */
-
+//鸿蒙也属于arm64,但是不走这个地址纠正逻辑
 #if (defined(KONAN_X64) || defined(KONAN_X86)) && !defined(KONAN_WINDOWS)
 KNativePtr adjustAddressForSourceInfo(KNativePtr address) {
     return reinterpret_cast<KNativePtr>(reinterpret_cast<uintptr_t>(address) - 1);
 }
-#elif (defined(KONAN_ARM32) || defined(KONAN_ARM64)) && !defined(KONAN_WINDOWS)
+#elif (defined(KONAN_ARM32) || defined(KONAN_ARM64)) && !defined(KONAN_OHOS) && !defined(KONAN_WINDOWS)
 KNativePtr adjustAddressForSourceInfo(KNativePtr address) {
     /*
      * On arm instructions are always 2-bytes aligned. But odd bit can be used to encode instruction set.
      * Not sure, if this can happen in our code, but let's just clear it.
      */
     return reinterpret_cast<KNativePtr>((reinterpret_cast<uintptr_t>(address) & ~1) - 1);
+}
+//纠正只针对鸿蒙生效
+#elif (defined(KONAN_OHOS)) && !defined(KONAN_WINDOWS)
+KNativePtr adjustAddressForSourceInfo(KNativePtr address) {
+    return reinterpret_cast<KNativePtr>(reinterpret_cast<uintptr_t>(address) - 4);
 }
 #else
 KNativePtr adjustAddressForSourceInfo(KNativePtr address) { return address; }
@@ -261,6 +321,10 @@ std::vector<std::string> kotlin::GetStackTraceStrings(std_support::span<void* co
     size_t size = stackTrace.size();
     std::vector<std::string> strings;
     strings.reserve(size);
+//缓存只针对鸿蒙生效
+#if(defined(KONAN_OHOS))
+    table = create_table();
+#endif
     if (size > 0) {
         SourceInfo buffer[10]; // outside of the loop to avoid calling constructors and destructors each time
         for (size_t index = 0; index < size; ++index) {
@@ -306,6 +370,10 @@ std::vector<std::string> kotlin::GetStackTraceStrings(std_support::span<void* co
                 strings.push_back(line);
             }
         }
+    }
+    if(table!= nullptr){
+        ht_delete_table(table);
+        table = nullptr;
     }
     return strings;
 }

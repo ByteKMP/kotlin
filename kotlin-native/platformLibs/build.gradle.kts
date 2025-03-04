@@ -130,3 +130,8 @@ val cache by tasks.registering {
     group = BasePlugin.BUILD_GROUP
     description = "Builds all the compilation caches"
 }
+
+// endregion
+//konan {
+//    jvmArgs += "-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=*:5005"
+//}

@@ -1,0 +1,12 @@
+depends = posix
+package = platform.ohos.image
+headers = multimedia/image_framework/image_mdk.h \
+          multimedia/image_framework/image_mdk_common.h \
+          multimedia/image_framework/image_packer_mdk.h \
+          multimedia/image_framework/image_pixel_map_mdk.h \
+          multimedia/image_framework/image_pixel_map_napi.h \
+          multimedia/image_framework/image_receiver_mdk.h \
+          multimedia/image_framework/image_source_mdk.h
+
+compilerOpts = -D_ANSI_SOURCE -D_POSIX_C_SOURCE=199309 -D_BSD_SOURCE -D_XOPEN_SOURCE=700
+linkerOpts = -limage_ndk.z -limage_packer_ndk.z -lpixelmap_ndk.z -limage_receiver_ndk.z -limage_source_ndk.z

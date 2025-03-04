@@ -10,6 +10,7 @@
 
 #include "CustomLogging.hpp"
 #include "KAssert.h"
+#include "GCApi.hpp"
 
 namespace kotlin::alloc {
 
@@ -43,5 +44,12 @@ void Cell::Deallocate() noexcept {
 Cell* Cell::Next() noexcept {
     return this + size_;
 }
+
+//#if(defined(KONAN_OHOS))
+void Cell::ReleasePages() noexcept {
+    ZeroAndReleasePages(data_, (size_ - 1) * sizeof(Cell));
+    isAllocated_ = false;
+}
+//#endif
 
 } // namespace kotlin::alloc

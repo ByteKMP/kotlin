@@ -73,6 +73,9 @@ bool FixedBlockPage::Sweep(GCSweepScope& sweepHandle, FinalizerQueue& finalizerQ
                 uint32_t prevCell = cell - blockSize_;
                 // Nulling in batch.
                 memset(&cells_[prevLive + blockSize_], 0, (prevCell - prevLive) * sizeof(FixedBlockCell));
+//#if(defined(KONAN_OHOS))
+                ZeroAndReleasePages(&cells_[prevLive + blockSize_], (prevCell - prevLive - blockSize_) * sizeof(FixedBlockCell));
+//#endif
                 // Updating the free list structure.
                 prevRange->first = prevLive + blockSize_;
                 prevRange->last = prevCell;
@@ -89,6 +92,9 @@ bool FixedBlockPage::Sweep(GCSweepScope& sweepHandle, FinalizerQueue& finalizerQ
         }
         prevRange->first = prevLive + blockSize_;
         memset(&cells_[prevLive + blockSize_], 0, (cell - prevLive - blockSize_) * sizeof(FixedBlockCell));
+//#if(defined(KONAN_OHOS))
+        ZeroAndReleasePages(&cells_[prevLive + blockSize_], (cell - prevLive - blockSize_) * sizeof(FixedBlockCell));
+//#endif
         prevRange->last = end_;
         // And we're done.
         break;
