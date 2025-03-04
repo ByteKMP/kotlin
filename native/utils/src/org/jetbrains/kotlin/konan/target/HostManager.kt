@@ -56,7 +56,7 @@ open class HostManager() {
         ANDROID_X86,
         ANDROID_X64,
         ANDROID_ARM32,
-        ANDROID_ARM64,
+        ANDROID_ARM64
     )
 
     private val appleTargets = setOf(
@@ -75,11 +75,15 @@ open class HostManager() {
         TVOS_SIMULATOR_ARM64,
     )
 
+    private val ohosTargets = setOf(
+        OHOS_ARM64
+    )
+
     val enabledByHost: Map<KonanTarget, Set<KonanTarget>> = mapOf(
-        LINUX_X64 to commonTargets,
-        MINGW_X64 to commonTargets,
-        MACOS_X64 to commonTargets + appleTargets,
-        MACOS_ARM64 to commonTargets + appleTargets
+        LINUX_X64 to commonTargets + ohosTargets,
+        MINGW_X64 to commonTargets + ohosTargets,
+        MACOS_X64 to commonTargets + appleTargets + ohosTargets,
+        MACOS_ARM64 to commonTargets + appleTargets + ohosTargets
     )
 
     val enabled: List<KonanTarget>
@@ -189,7 +193,8 @@ open class HostManager() {
             "ipad" to "ios_arm64",
             "ios" to "ios_arm64",
             "iphone_sim" to "ios_x64",
-            "mingw" to "mingw_x64"
+            "mingw" to "mingw_x64",
+            "ohos" to "ohos_arm64"
         )
 
         private val targetAliases: Map<String, List<String>> by lazy {

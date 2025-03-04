@@ -447,6 +447,89 @@ class GccBasedLinker(targetProperties: GccConfigurables)
     }
 }
 
+class OhosBasedLinker(targetProperties: OhOsConfigurables)
+    : LinkerFlags(targetProperties), OhOsConfigurables by targetProperties {
+
+    private val ar = if (HostManager.hostIsLinux) {
+        "$absoluteTargetToolchain/bin/ar"
+    } else {
+        "$absoluteTargetToolchain/bin/llvm-ar"
+    }
+
+    private val specificLibs = abiSpecificLibraries.map { "-L${absoluteTargetSysRoot}/$it" }
+
+    override fun provideCompilerRtLibrary(libraryName: String, isDynamic: Boolean): String? {
+        require(!isDynamic) {
+            "Dynamic compiler rt librares are unsupported"
+        }
+        val targetSuffix = when (target) {
+            KonanTarget.LINUX_X64 -> "x86_64"
+            else -> error("$target is not supported.")
+        }
+        val dir = File("$absoluteLlvmHome/lib/clang/").listFiles.firstOrNull()?.absolutePath
+        return if (dir != null) "$dir/lib/linux/libclang_rt.$libraryName-$targetSuffix.a" else null
+    }
+
+    override fun filterStaticLibraries(binaries: List<String>) = binaries.filter { it.isUnixStaticLib }
+
+    override fun LinkerArguments.finalLinkCommands(): List<Command> {
+        require(kind == LinkerOutputKind.DYNAMIC_LIBRARY) {
+            "OHOS only support Dynamic library"
+        }
+        val dynamic = true
+//        val crtPrefix = "$absoluteTargetSysRoot/$crtFilesLocation"
+        // TODO: Can we extract more to the konan.configurables?
+        return listOf(Command(absoluteLinker).apply {
+            +"--sysroot=${absoluteTargetToolchain}"
+            +"-export-dynamic"
+            +"-z"
+            +"relro"
+            +"--build-id"
+            +"--eh-frame-hdr"
+            +"-dynamic-linker"
+            +dynamicLinker
+            linkerHostSpecificFlags.forEach { +it }
+            +"-o"
+            +executable
+//            if (!dynamic) +"$crtPrefix/crt1.o"
+//            +"$crtPrefix/crti.o"
+//            +if (dynamic) "$libGcc/crtbeginS.o" else "$libGcc/crtbegin.o"
+//            +"-L$libGcc"
+            +"-L${absoluteTargetToolchain}/lib/clang/12.0.1/lib/aarch64-linux-ohos"
+            +"-L${absoluteTargetToolchain}/lib/aarch64-linux-ohos"
+            +"-L${absoluteTargetToolchain}/lib/aarch64-linux-ohos/c++"
+            +"--hash-style=gnu"
+            +specificLibs
+            if (optimize) +linkerOptimizationFlags
+            if (!debug) +linkerNoDebugFlags
+            if (dynamic) +linkerDynamicFlags
+            +objectFiles
+            +libraries
+            +linkerArgs
+            // See explanation about `-u__llvm_profile_runtime` here:
+            // https://github.com/llvm/llvm-project/blob/21e270a479a24738d641e641115bce6af6ed360a/llvm/lib/Transforms/Instrumentation/InstrProfiling.cpp#L930
+            +linkerKonanFlags
+//            +linkerGccFlags
+//            +if (dynamic) "$libGcc/crtendS.o" else "$libGcc/crtend.o"
+//            +"$crtPrefix/crtn.o"
+            +"${absoluteTargetToolchain}/lib/clang/12.0.1/lib/aarch64-linux-ohos/clang_rt.crtend.o"
+            when (sanitizer) {
+                null -> {}
+                SanitizerKind.ADDRESS -> {
+                    +"-lrt"
+                    +provideCompilerRtLibrary("asan")!!
+                    +provideCompilerRtLibrary("asan_cxx")!!
+                }
+                SanitizerKind.THREAD -> {
+                    +"-lrt"
+                    +provideCompilerRtLibrary("tsan")!!
+                    +provideCompilerRtLibrary("tsan_cxx")!!
+                }
+            }
+        })
+    }
+}
+
 class MingwLinker(targetProperties: MingwConfigurables)
     : LinkerFlags(targetProperties), MingwConfigurables by targetProperties {
 
@@ -594,5 +677,6 @@ fun linker(configurables: Configurables): LinkerFlags =
             is MingwConfigurables -> MingwLinker(configurables)
             is WasmConfigurables -> WasmLinker(configurables)
             is ZephyrConfigurables -> ZephyrLinker(configurables)
+            is OhOsConfigurables -> OhosBasedLinker(configurables)
             else -> error("Unexpected target: ${configurables.target}")
         }

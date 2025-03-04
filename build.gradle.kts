@@ -603,7 +603,7 @@ allprojects {
 
         mirrorRepo?.let(::maven)
 
-        maven("https://artifact.bytedance.com")
+        maven("https://artifact.bytedance.com/repository/releases/")
 
         kotlinBuildProperties.getOrNull("customMavenURL")?.toString()?.let(::maven)
 
