@@ -31,6 +31,8 @@ object Config {
     const val PROJECT_KOTLIN_REPO = "bootstrapKotlinRepo"
 
     const val IS_JPS_BUILD_ENABLED = "jpsBuild"
+
+    const val CUSTOM_MAVEN_RUL = "customMavenURL"
 }
 
 abstract class PropertiesValueSource : ValueSource<Properties, PropertiesValueSource.Parameters> {
@@ -307,5 +309,14 @@ when {
             isJpsBuildEnabled.get(),
             "Using Kotlin Space bootstrap version $bootstrapVersion from $bootstrapRepo"
         )
+    }
+}
+
+
+val customMavenUrl = loadLocalOrGradleProperty(Config.CUSTOM_MAVEN_RUL).orNull
+
+customMavenUrl?.let {
+    settings.pluginManagement.repositories {
+        maven { url = uri(it) }
     }
 }

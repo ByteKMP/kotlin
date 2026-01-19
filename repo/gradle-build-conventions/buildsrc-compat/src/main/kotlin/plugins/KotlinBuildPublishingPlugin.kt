@@ -6,6 +6,7 @@
 package plugins
 
 import capitalize
+import kotlinBuildProperties
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.attributes.Usage
@@ -156,14 +157,16 @@ fun Project.configureDefaultPublishing(
             maven {
                 name = KotlinBuildPublishingPlugin.REPOSITORY_NAME
 
-                val repo: String? = project.properties["kotlin.build.deploy-repo"]?.toString() ?: project.properties["deploy-repo"]?.toString()
+                val repo: String? = project.kotlinBuildProperties.getOrNull("kotlin.build.deploy-repo")?.toString()
+                    ?: project.kotlinBuildProperties.getOrNull("deploy-repo")?.toString()
                 val repoProvider = when (repo) {
                     "sonatype-nexus-staging" -> "sonatype"
                     "sonatype-nexus-snapshots" -> "sonatype"
                     else -> repo
                 }
 
-                val deployRepoUrl = (project.properties["kotlin.build.deploy-url"] ?: project.properties["deploy-url"])?.toString()?.takeIf { it.isNotBlank() }
+                val deployRepoUrl = (project.kotlinBuildProperties.getOrNull("kotlin.build.deploy-url"))
+                    ?: project.kotlinBuildProperties.getOrNull("deploy-url")?.toString()?.takeIf { it.isNotBlank() }
 
                 val sonatypeSnapshotsUrl = "https://oss.sonatype.org/content/repositories/snapshots/".takeIf { repo == "sonatype-nexus-snapshots" }
 
@@ -174,10 +177,12 @@ fun Project.configureDefaultPublishing(
                 )
 
                 val username: String? by extra(
-                    project.properties["kotlin.build.deploy-username"]?.toString() ?: project.properties["kotlin.${repoProvider}.user"]?.toString()
+                    project.kotlinBuildProperties.getOrNull("kotlin.build.deploy-username")?.toString()
+                        ?: project.kotlinBuildProperties.getOrNull("kotlin.${repoProvider}.user")?.toString()
                 )
                 val password: String? by extra(
-                    project.properties["kotlin.build.deploy-password"]?.toString() ?: project.properties["kotlin.${repoProvider}.password"]?.toString()
+                    project.kotlinBuildProperties.getOrNull("kotlin.build.deploy-password")?.toString()
+                        ?: project.kotlinBuildProperties.getOrNull("kotlin.${repoProvider}.password")?.toString()
                 )
 
                 setUrl(repoUrl)

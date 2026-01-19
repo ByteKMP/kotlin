@@ -603,6 +603,10 @@ allprojects {
 
         mirrorRepo?.let(::maven)
 
+        maven("https://artifact.bytedance.com")
+
+        kotlinBuildProperties.getOrNull("customMavenURL")?.toString()?.let(::maven)
+
         maven(intellijRepo) {
             content {
                 includeGroupByRegex("com\\.jetbrains\\.intellij(\\..+)?")
