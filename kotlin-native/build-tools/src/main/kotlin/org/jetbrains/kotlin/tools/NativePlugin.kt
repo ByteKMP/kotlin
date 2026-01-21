@@ -18,6 +18,8 @@ import org.jetbrains.kotlin.dependencies.NativeDependenciesExtension
 import org.jetbrains.kotlin.dependencies.NativeDependenciesPlugin
 import org.jetbrains.kotlin.konan.target.HostManager.Companion.hostIsMac
 import org.jetbrains.kotlin.konan.target.HostManager.Companion.hostIsMingw
+import org.jetbrains.kotlin.konan.target.KonanTarget
+import org.jetbrains.kotlin.konan.target.Platform
 import java.io.File
 import javax.inject.Inject
 import kotlin.collections.List
@@ -43,7 +45,8 @@ open class NativePlugin : Plugin<Project> {
     }
 }
 
-abstract class ToolExecutionTask @Inject constructor(private val execOperations: ExecOperations): DefaultTask() {
+abstract class
+ToolExecutionTask @Inject constructor(private val execOperations: ExecOperations): DefaultTask() {
     @get:OutputFile
     abstract var output: File
 
@@ -206,7 +209,17 @@ open class NativeToolsExtension(val project: Project) {
         environmentConfiguration = configuration
     }
 
+    fun hostPlatformForTargetToolChain(target: KonanTarget): Platform {
+        return nativeDependenciesExtension.hostPlatformForTargetToolChain(target)
+    }
+
+    fun targetPlatform(target: KonanTarget): Platform {
+        return nativeDependenciesExtension.targetPlatform(target)
+    }
+
     fun suffixes(configuration: ToolConfigurationPatterns.() -> Unit) = toolPatterns.configuration()
+
+    fun defaultType() = "default"
 
     fun target(name: String, vararg objSet: SourceSet, configuration: ToolPatternConfiguration) {
         project.tasks.named(LifecycleBasePlugin.CLEAN_TASK_NAME, Delete::class.java).configure {

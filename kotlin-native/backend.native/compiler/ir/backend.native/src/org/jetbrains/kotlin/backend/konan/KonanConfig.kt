@@ -178,6 +178,7 @@ class KonanConfig(val project: Project, val configuration: CompilerConfiguration
     val sourceInfoType: SourceInfoType
         get() = configuration.get(BinaryOptions.sourceInfoType)
                 ?: SourceInfoType.CORESYMBOLICATION.takeIf { debug && target.supportsCoreSymbolication() }
+                ?: SourceInfoType.LIBBACKTRACE.takeIf { debug && target.supportsLibBacktrace() && target == KonanTarget.OHOS_ARM64 } // 暂时只在鸿蒙自动开
                 ?: SourceInfoType.NOOP
 
     val defaultGCSchedulerType

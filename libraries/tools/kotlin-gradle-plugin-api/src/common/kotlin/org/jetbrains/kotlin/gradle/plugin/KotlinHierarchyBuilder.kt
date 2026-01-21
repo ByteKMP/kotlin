@@ -136,6 +136,7 @@ interface KotlinHierarchyBuilder {
     fun withTvos()
     fun withMingw()
     fun withLinux()
+    fun withOhos()
     fun withAndroidNative()
 
     /* Actual targets */

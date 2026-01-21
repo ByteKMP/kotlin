@@ -109,6 +109,14 @@ abstract class NativeDependenciesExtension @Inject constructor(private val proje
     val hostPlatform: Platform
         get() = platformManager.hostPlatform
 
+    fun hostPlatformForTargetToolChain(target: KonanTarget): Platform {
+        return platformManager.hostPlatformUseTargetToolChain(target)
+    }
+
+    fun targetPlatform(target: KonanTarget): Platform {
+        return platformManager.platform(target)
+    }
+
     /**
      * Dependency on [target] platform.
      */

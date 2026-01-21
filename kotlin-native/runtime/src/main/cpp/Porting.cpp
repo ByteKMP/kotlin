@@ -17,6 +17,9 @@
 #ifdef KONAN_ANDROID
 #include <android/log.h>
 #endif
+#ifdef KONAN_OHOS
+#include <hilog/log.h>
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <stdarg.h>
@@ -35,6 +38,13 @@
 #include "CompilerConstants.hpp"
 #include "Porting.h"
 #include "KAssert.h"
+
+#ifdef KONAN_OHOS
+#undef LOG_DOMAIN
+#define LOG_DOMAIN 0x9999
+#undef LOG_TAG
+#define LOG_TAG "Konan_main"
+#endif
 
 using namespace kotlin;
 
@@ -60,6 +70,9 @@ void consoleWriteUtf8(const char* utf8, uint32_t sizeBytes) {
   } else {
     ::write(STDOUT_FILENO, utf8, sizeBytes);
   }
+#elif KONAN_OHOS
+    OH_LOG_Print(LOG_APP, LOG_INFO, 0x9998, "Konan", "%{public}s", utf8);
+    ::write(STDOUT_FILENO, utf8, sizeBytes);
 #else
   ::write(STDOUT_FILENO, utf8, sizeBytes);
 #endif
@@ -73,6 +86,9 @@ void consoleErrorUtf8(const char* utf8, uint32_t sizeBytes) {
   } else {
     ::write(STDERR_FILENO, utf8, sizeBytes);
   }
+#elif KONAN_OHOS
+  OH_LOG_Print(LOG_APP, LOG_ERROR, 0x9998, "Konan", "%{public}s", utf8);
+  ::write(STDERR_FILENO, utf8, sizeBytes);
 #else
   ::write(STDERR_FILENO, utf8, sizeBytes);
 #endif
@@ -194,11 +210,11 @@ NO_EXTERNAL_CALLS_CHECK bool isOnThreadExitNotSetOrAlreadyStarted() {
     return terminationKey != 0 && pthread_getspecific(terminationKey) == nullptr;
 }
 
-#if KONAN_LINUX
+#if KONAN_LINUX || KONAN_OHOS
 static pthread_key_t dummyKey;
 #endif
 static void onThreadExitInit() {
-#if KONAN_LINUX
+#if KONAN_LINUX || KONAN_OHOS
   // Due to glibc bug we have to create first key as dummy, to avoid
   // conflicts with potentially uninitialized dlfcn error key.
   // https://code.woboq.org/userspace/glibc/dlfcn/dlerror.c.html#237
@@ -221,7 +237,7 @@ void onThreadExit(void (*destructor)(void*), void* destructorParameter) {
   pthread_setspecific(terminationKey, destructorRecord);
 }
 
-#if KONAN_LINUX
+#if KONAN_LINUX || KONAN_OHOS
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/syscall.h>
@@ -243,7 +259,7 @@ NO_EXTERNAL_CALLS_CHECK int currentThreadId() {
     return tid;
 #elif KONAN_ANDROID
     return gettid();
-#elif KONAN_LINUX
+#elif KONAN_LINUX || KONAN_OHOS
     return gettid();
 #elif KONAN_WINDOWS
   return GetCurrentThreadId();

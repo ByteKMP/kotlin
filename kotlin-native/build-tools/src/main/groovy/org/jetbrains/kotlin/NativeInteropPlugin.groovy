@@ -28,6 +28,7 @@ import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.SourceSet
 import org.gradle.internal.reflect.Instantiator
 import org.jetbrains.kotlin.dependencies.NativeDependenciesExtension
+import org.jetbrains.kotlin.konan.target.KonanTarget
 import org.jetbrains.kotlin.konan.target.Platform
 
 class NamedNativeInteropConfig implements Named {
@@ -56,6 +57,8 @@ class NamedNativeInteropConfig implements Named {
 
     Configuration configuration
 
+    private boolean debuggable = false
+
     void flavor(String value) {
         flavor = value
     }
@@ -71,6 +74,11 @@ class NamedNativeInteropConfig implements Named {
 
     void pkg(String value) {
         pkg = value
+    }
+
+    void debuggable(boolean value) {
+        debuggable = value
+        genTask.debug = debuggable
     }
 
     void compilerOpts(List<String> values) {
@@ -165,6 +173,10 @@ class NamedNativeInteropConfig implements Named {
         return project.extensions.nativeDependencies.hostPlatform
     }
 
+    public Platform targetPlatform(KonanTarget tt) {
+        return project.extensions.nativeDependencies.targetPlatform(tt)
+    }
+
     NamedNativeInteropConfig(Project project, String name, String target = null, String flavor = 'jvm') {
         this.name = name
         this.project = project
@@ -202,7 +214,9 @@ class NamedNativeInteropConfig implements Named {
             project.dependencies.add(this.configuration.name, interopStubs.output)
         }
 
+//        genTask.setDebug(true)
         genTask.configure {
+            setDebug(debuggable)
             notCompatibleWithConfigurationCache("This task uses Task.project at execution time")
             dependsOn project.extensions.nativeDependencies.hostPlatformDependency
             dependsOn project.extensions.nativeDependencies.llvmDependency

@@ -16,6 +16,7 @@
 
 import org.jetbrains.kotlin.tools.lib
 import org.jetbrains.kotlin.konan.target.HostManager
+import org.jetbrains.kotlin.konan.target.KonanTarget
 
 plugins {
     id("native")
@@ -24,7 +25,7 @@ plugins {
 native {
     val obj = if (HostManager.hostIsMingw) "obj" else "o"
     val cxxStandard = 17
-    val llvmIncludeDir = "${llvmDir}/include"
+    val llvmIncludeDir = "${targetPlatform(KonanTarget.OHOS_ARM64).absoluteLlvmHome}/include"
 
     val cxxflags = mutableListOf(
         "--std=c++${cxxStandard}",
@@ -36,7 +37,6 @@ native {
             tool(*hostPlatform.clangForJni.clangCXX("").toTypedArray())
             flags(*cxxflags.toTypedArray(), "-c", "-o", ruleOut(), ruleInFirst())
         }
-
     }
     sourceSet {
         "main" {

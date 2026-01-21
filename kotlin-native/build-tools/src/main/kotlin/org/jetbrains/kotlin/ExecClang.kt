@@ -45,11 +45,17 @@ abstract class ExecClang @Inject constructor(
         return clangArgsForCppRuntime(target)
     }
 
-    fun resolveExecutable(executableOrNull: String?): String {
+    fun resolveExecutable(target: String,executableOrNull: String?): String =
+            resolveExecutable(platformManager.target(target), executableOrNull)
+
+    fun resolveExecutable(target: KonanTarget, executableOrNull: String?): String =
+            resolveExecutable(platformManager.platform(target), executableOrNull)
+
+    fun resolveExecutable(platform: Platform, executableOrNull: String?): String {
         val executable = executableOrNull ?: "clang"
 
         if (listOf("clang", "clang++").contains(executable)) {
-            return "${platformManager.hostPlatform.absoluteLlvmHome}/bin/$executable"
+            return "${platform.absoluteLlvmHome}/bin/$executable"
         } else {
             throw GradleException("unsupported clang executable: $executable")
         }
@@ -70,7 +76,11 @@ abstract class ExecClang @Inject constructor(
     // The bare ones invoke clang with system default sysroot.
 
     fun execBareClang(action: Action<in ExecSpec>): ExecResult {
-        return this.execClang(emptyList(), action)
+        return this.execClang(platformManager.hostPlatform, emptyList(), action)
+    }
+
+    fun execBareClang(target: KonanTarget, action: Action<in ExecSpec>): ExecResult {
+        return this.execClang(platformManager.platform(target), emptyList(), action)
     }
 
     // The konan ones invoke clang with konan provided sysroots.
@@ -106,7 +116,9 @@ abstract class ExecClang @Inject constructor(
     }
 
     fun execKonanClang(target: String, action: Action<in ExecSpec>): ExecResult {
-        return this.execClang(clangArgsForCppRuntime(target) + fixBrokenMacroExpansionInXcode15_3(target), action)
+        val konanTarget = platformManager.targetManager(target).target
+        val platform = platformManager.platform(konanTarget)
+        return this.execClang(platform, clangArgsForCppRuntime(target) + fixBrokenMacroExpansionInXcode15_3(target), action)
     }
 
     // The toolchain ones execute clang from the toolchain.
@@ -119,13 +131,19 @@ abstract class ExecClang @Inject constructor(
         return execOperations.exec(extendedAction)
     }
 
-    private fun execClang(defaultArgs: List<String>, action: Action<in ExecSpec>): ExecResult {
+    private fun PlatformManager.target(target: String?): Platform {
+        if (target == null) return platformManager.hostPlatform
+        val konanTarget = platformManager.targetManager(target).target
+        return platformManager.platform(konanTarget)
+    }
+
+    private fun execClang(platform: Platform, defaultArgs: List<String>, action: Action<in ExecSpec>): ExecResult {
         val extendedAction = Action<ExecSpec> {
             action.execute(this)
-            executable = resolveExecutable(executable)
+            executable = resolveExecutable(platform, executable)
 
-            val hostPlatform = platformManager.hostPlatform
-            environment["PATH"] = fileOperations.configurableFiles(hostPlatform.clang.clangPaths).asPath +
+//            val hostPlatform = platformManager.hostPlatform
+            environment["PATH"] = fileOperations.configurableFiles(platform.clang.clangPaths).asPath +
                     File.pathSeparator + environment["PATH"]
             args = args + defaultArgs
         }

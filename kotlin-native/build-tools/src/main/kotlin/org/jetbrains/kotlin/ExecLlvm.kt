@@ -11,11 +11,15 @@ import org.gradle.process.ExecResult
 import org.gradle.process.ExecSpec
 import org.jetbrains.kotlin.konan.target.PlatformManager
 
-fun PlatformManager.resolveLlvmUtility(utility: String) = "${hostPlatform.absoluteLlvmHome}/bin/$utility"
+fun PlatformManager.resolveLlvmUtility(targetName: String, utility: String): String {
+    val target = targetManager(targetName).target
+    val platform = platform(target)
+    return "${platform.absoluteLlvmHome}/bin/$utility"
+}
 
-fun ExecOperations.execLlvmUtility(platformManager: PlatformManager, utility: String, action: Action<in ExecSpec>): ExecResult {
+fun ExecOperations.execLlvmUtility(platformManager: PlatformManager, targetName: String, utility: String, action: Action<in ExecSpec>): ExecResult {
     return exec {
         action.execute(this)
-        executable = platformManager.resolveLlvmUtility(utility)
+        executable = platformManager.resolveLlvmUtility(targetName, utility)
     }
 }

@@ -34,10 +34,10 @@ sealed interface KotlinHierarchyTemplate {
          *                                                     |
          *                                                     |
          *                                                     |
-         *         +----------------------+--------------------+-----------------------+
-         *         |                      |                    |                       |
+         *         +----------------------+--------------------+-----------------------+-----------------------+
+         *         |                      |                    |                       |                       |
          *
-         *       apple                  linux                mingw              androidNative
+         *       apple                  linux                mingw              androidNative                ohos
          *
          *         |
          *  +-----------+------------+------------+
@@ -149,6 +149,10 @@ private val defaultKotlinHierarchyTemplate = KotlinHierarchyTemplate {
 
             group("linux") {
                 withLinux()
+            }
+
+            group("ohos") {
+                withOhos()
             }
 
             group("mingw") {
