@@ -9,8 +9,10 @@ package org.jetbrains.kotlin.gradle.plugin.mpp
 import org.gradle.api.Project
 import org.jetbrains.kotlin.gradle.DeprecatedTargetPresetApi
 import org.jetbrains.kotlin.gradle.plugin.KotlinAndroidPlugin.Companion.dynamicallyApplyWhenAndroidPluginIsApplied
+import org.jetbrains.kotlin.gradle.plugin.PropertiesProvider.Companion.kotlinPropertiesProvider
 import org.jetbrains.kotlin.gradle.plugin.diagnostics.KotlinToolingDiagnostics.AndroidGradlePluginIsMissing
 import org.jetbrains.kotlin.gradle.plugin.diagnostics.reportDiagnostic
+import org.jetbrains.kotlin.gradle.targets.android.KotlinAndroidTargetWithoutTest
 import org.jetbrains.kotlin.gradle.utils.findAppliedAndroidPluginIdOrNull
 import org.jetbrains.kotlin.gradle.targets.android.internal.InternalKotlinTargetPreset
 
@@ -34,8 +36,9 @@ abstract class KotlinAndroidTargetPreset @Inject constructor(
             > com/android/build/gradle/api/BaseVariant
          */
         project.findAppliedAndroidPluginIdOrNull() ?: project.reportDiagnostic(AndroidGradlePluginIsMissing(Throwable()))
-
-        return project.objects.newInstance(KotlinAndroidTarget::class.java, name, project, true).apply {
+        val ignoreTest = project.kotlinPropertiesProvider.ignoreTestComponents
+        val targetClass = if (ignoreTest) KotlinAndroidTargetWithoutTest::class.java else KotlinAndroidTarget::class.java
+        return project.objects.newInstance(targetClass, name, project, true).apply {
             @Suppress("DEPRECATION")
             preset = this@KotlinAndroidTargetPreset
             project.dynamicallyApplyWhenAndroidPluginIsApplied({ this })

@@ -47,8 +47,11 @@ struct ArrayHeader;
 struct MetaObjHeader;
 
 // Header of every object.
-struct ObjHeader {
+#define OBJ_HEADER_FIELDS \
   TypeInfo* typeInfoOrMeta_;
+
+struct ObjHeader {
+  OBJ_HEADER_FIELDS
 
   // Returns `nullptr` if it's not a meta object.
   static MetaObjHeader* AsMetaObject(TypeInfo* typeInfo) noexcept {
@@ -127,19 +130,18 @@ struct ObjHeader {
 };
 static_assert(alignof(ObjHeader) <= kotlin::kObjectAlignment);
 
-// Header of value type array objects. Keep layout in sync with that of object header.
-struct ArrayHeader {
-  TypeInfo* typeInfoOrMeta_;
+// Header of value type array objects.
+// Element size is stored in instanceSize_ field of TypeInfo, negated.
+#define ARRAY_HEADER_FIELDS \
+  OBJ_HEADER_FIELDS \
+  uint32_t count_;
 
-  const TypeInfo* type_info() const {
-    return clearPointerBits(typeInfoOrMeta_, OBJECT_TAG_MASK)->typeInfo_;
-  }
+struct ArrayHeader {
+  ARRAY_HEADER_FIELDS
 
   ObjHeader* obj() { return reinterpret_cast<ObjHeader*>(this); }
   const ObjHeader* obj() const { return reinterpret_cast<const ObjHeader*>(this); }
-
-  // Elements count. Element size is stored in instanceSize_ field of TypeInfo, negated.
-  uint32_t count_;
+  const TypeInfo* type_info() const { return obj()->type_info(); }
 };
 static_assert(alignof(ArrayHeader) <= kotlin::kObjectAlignment);
 
@@ -204,6 +206,8 @@ OBJ_GETTER(AllocInstance, const TypeInfo* type_info) RUNTIME_NOTHROW;
 
 OBJ_GETTER(AllocArrayInstance, const TypeInfo* type_info, int32_t elements);
 
+OBJ_GETTER(AllocStringInstance, int32_t elements);
+
 
 // `initialValue` may be `nullptr`, which signifies that the appropriate initial value was already
 // set by static initialization.
@@ -257,6 +261,15 @@ void UpdateVolatileHeapRef(ObjHeader** location, const ObjHeader* object) RUNTIM
 OBJ_GETTER(CompareAndSwapVolatileHeapRef, ObjHeader** location, ObjHeader* expectedValue, ObjHeader* newValue) RUNTIME_NOTHROW;
 bool CompareAndSetVolatileHeapRef(ObjHeader** location, ObjHeader* expectedValue, ObjHeader* newValue) RUNTIME_NOTHROW;
 OBJ_GETTER(GetAndSetVolatileHeapRef, ObjHeader** location, ObjHeader* newValue) RUNTIME_NOTHROW;
+ObjHeader* ReadRef(ObjHeader** p) RUNTIME_NOTHROW;
+void copyObjIncludePtr(ObjHeader** p, int type = 0) RUNTIME_NOTHROW;
+void copyObj(ObjHeader* object, ObjHeader** newObjAddr, int type = 0) RUNTIME_NOTHROW;
+void updateWeakRef(ObjHeader* object) RUNTIME_NOTHROW;
+void setWeakRefGcRoot(ObjHeader* object) RUNTIME_NOTHROW;
+uint64_t computeObjectSize(const TypeInfo* typeInfo) RUNTIME_NOTHROW;
+uint64_t computeArraySize(const TypeInfo* typeInfo, uint32_t size) RUNTIME_NOTHROW;
+uint32_t generateIdentityHashCode() RUNTIME_NOTHROW;
+uint32_t getHashCode(ObjHeader* obj) RUNTIME_NOTHROW;
 
 // Updates heap/static data in one array.
 void UpdateHeapRefsInsideOneArray(const ArrayHeader* array, int fromIndex, int toIndex, int count) RUNTIME_NOTHROW;
@@ -307,6 +320,10 @@ void GC_UnregisterWorker(void* worker) RUNTIME_NOTHROW;
 void GC_CollectorCallback(void* worker) RUNTIME_NOTHROW;
 
 void Kotlin_native_internal_GC_collect(ObjHeader*);
+void Kotlin_native_internal_GC_schedule(ObjHeader*);
+void Kotlin_native_internal_GC_conservativeCompactCollect(ObjHeader*);
+void Kotlin_native_internal_GC_conservativeCompactSchedule(ObjHeader*);
+void Kotlin_native_internal_GC_onAppStateChange(ObjHeader*, size_t state);
 void Kotlin_native_internal_GC_collectCyclic(ObjHeader*);
 void Kotlin_native_internal_GC_suspend(ObjHeader*);
 void Kotlin_native_internal_GC_resume(ObjHeader*);
@@ -320,6 +337,14 @@ void Kotlin_native_internal_GC_setThresholdAllocations(ObjHeader*, int64_t value
 int64_t Kotlin_native_internal_GC_getThresholdAllocations(ObjHeader*);
 void Kotlin_native_internal_GC_setTuneThreshold(ObjHeader*, bool value);
 bool Kotlin_native_internal_GC_getTuneThreshold(ObjHeader*);
+int64_t Kotlin_native_internal_GC_getRegularGCIntervalMicroseconds(ObjHeader*);
+void Kotlin_native_internal_GC_setRegularGCIntervalMicroseconds(ObjHeader*, int64_t value);
+void Kotlin_native_internal_GC_setSmartGC(ObjHeader*, bool value);
+bool Kotlin_native_internal_GC_getSmartGC(ObjHeader*);
+void Kotlin_native_internal_GC_setCompactSize(ObjHeader*, size_t size);
+size_t Kotlin_native_internal_GC_getCompactSize(ObjHeader*);
+void Kotlin_native_internal_GC_setCompactRatio(ObjHeader*, float ratio);
+float Kotlin_native_internal_GC_getCompactRatio(ObjHeader*);
 OBJ_GETTER(Kotlin_native_internal_GC_detectCycles, ObjHeader*);
 OBJ_GETTER(Kotlin_native_internal_GC_findCycle, ObjHeader*, ObjHeader* root);
 bool Kotlin_native_internal_GC_getCyclicCollector(ObjHeader* gc);

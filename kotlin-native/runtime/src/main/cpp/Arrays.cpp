@@ -777,10 +777,6 @@ ALWAYS_INLINE KNativePtr Kotlin_Arrays_getCharArrayAddressOfElement (KRef thiz, 
   return CharArrayAddressOfElementAt(array, index);
 }
 
-ALWAYS_INLINE KNativePtr Kotlin_Arrays_getStringAddressOfElement (KRef thiz, KInt index) {
-  return Kotlin_Arrays_getCharArrayAddressOfElement(thiz, index);
-}
-
 ALWAYS_INLINE KNativePtr Kotlin_Arrays_getShortArrayAddressOfElement(KRef thiz, KInt index) {
   ArrayHeader* array = thiz->array();
   boundsCheck(array, index);

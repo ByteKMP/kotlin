@@ -34,3 +34,7 @@ void alloc::AllocatedSizeTracker::Heap::recordDifference(std::ptrdiff_t diffByte
         OnMemoryAllocation(prevRecord + diffBytes);
     }
 }
+
+void alloc::AllocatedSizeTracker::Page::reset() noexcept {
+    allocatedBytesLastRecorded_ = 0;
+}

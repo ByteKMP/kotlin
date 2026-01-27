@@ -75,4 +75,20 @@ bool ExtraObjectPage::Sweep(GCSweepScope& sweepHandle, FinalizerQueue& finalizer
     return aliveBytes > 0;
 }
 
+void ExtraObjectPage::ReusePages(uint32_t blockSize) noexcept {
+    CustomAllocInfo("ExtraObjectPage::ReusePages()");
+    allocatedSizeTracker_.reset();
+    nextFree_.store(cells_, std::memory_order_relaxed);
+    ExtraObjectCell* end = cells_ + extraObjectCount();
+    for (ExtraObjectCell* cell = cells_; cell < end; cell = cell->next_.load(std::memory_order_relaxed)) {
+        cell->next_.store(cell + 1, std::memory_order_relaxed);
+    }
+    Reuse(this, ExtraObjectPage::SIZE);
+}
+
+void ExtraObjectPage::RecyclePages() noexcept {
+    CustomAllocInfo("RecyclePages::ReusePages()");
+    Recycle(this, ExtraObjectPage::SIZE);
+}
+
 } // namespace kotlin::alloc

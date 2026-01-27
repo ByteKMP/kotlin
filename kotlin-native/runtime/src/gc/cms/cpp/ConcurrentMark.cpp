@@ -44,18 +44,35 @@ void gc::mark::ConcurrentMark::runMainInSTW() {
     ParallelProcessor::Worker mainWorker(*parallelProcessor_);
     GCLogDebug(gcHandle().getEpoch(), "Creating main (#0) mark worker");
 
-    // create mutator mark queues
-    for (auto& thread : *lockedMutatorsList_) {
-        thread.gc().impl().gc().mark().markQueue().construct(*parallelProcessor_);
+    if (threadData == nullptr) {
+        mm::ThreadRegistry::Instance().RegisterGCThread();
+        threadData = mm::ThreadRegistry::Instance().CurrentThreadData();
     }
 
+    // create mutator mark queues
+    bool isConservativeCompact = mm::GlobalData::Instance().gc().isConservativeCompactOn();
+    for (auto& thread : *lockedMutatorsList_) {
+        if (threadData != nullptr && threadData->threadId() == thread.threadId()) {
+            continue;
+        }
+        thread.gc().impl().gc().mark().markQueue().construct(*parallelProcessor_);
+        thread.gc().setMarking(isConservativeCompact);
+    }
+
+    threadData->gc().setMarking(isConservativeCompact);
     completeMutatorsRootSet(mainWorker);
 
     barriers::enableBarriers(gcHandle().getEpoch());
-    resumeTheWorld(gcHandle());
+    if (!isConservativeCompact) {
+        resumeTheWorld(gcHandle());
+    }
 
     // global root set must be collected after all the mutator's global data have been published
     collectRootSetGlobals<MarkTraits>(gcHandle(), mainWorker);
+    if (isConservativeCompact) {
+        std::lock_guard<std::mutex> lock(mm::GlobalData::Instance().mutexStackObjectRegistry);
+        mm::GlobalData::Instance().getStackObjectRegistry().completeAdd();
+    }
 
     // Mutator threads might release their internal batch at a pretty arbitrary moment (during a barrier execution with overflow).
     // So there are not so many reliable ways to track releases of new work.
@@ -83,13 +100,25 @@ void gc::mark::ConcurrentMark::runMainInSTW() {
 
     gc::processWeaks<DefaultProcessWeaksTraits>(gcHandle(), mm::SpecialRefRegistry::instance());
 
-    if (!terminateInSTW) {
+    if (!terminateInSTW && !isConservativeCompact) {
         stopTheWorld(gcHandle(), "GC stop the world #2: prepare to sweep");
     }
 
     barriers::disableBarriers();
+    threadData->gc().setMarking(false);
+    threadData->allocator().prepareForGC();
+
+    if (isConservativeCompact) {
+        std::lock_guard<std::mutex> lock(mm::GlobalData::Instance().mutexStackObjectRegistry);
+        mm::GlobalData::Instance().getStackObjectRegistry().clear();
+        mm::GlobalData::Instance().gc().setConservativeCompact(GC::COMPACT_OFF);
+    }
 
     for (auto& thread : *lockedMutatorsList_) {
+        thread.gc().setMarking(false);
+        if (threadData != nullptr && threadData->threadId() == thread.threadId()) {
+            continue;
+        }
         thread.gc().impl().gc().mark().markQueue().destroy();
     }
     endMarkingEpoch();
@@ -107,6 +136,9 @@ gc::GCHandle& gc::mark::ConcurrentMark::gcHandle() {
 void gc::mark::ConcurrentMark::completeMutatorsRootSet(MarkTraits::MarkQueue& markQueue) {
     // workers compete for mutators to collect their root set
     for (auto& thread : *lockedMutatorsList_) {
+        if (threadData != nullptr && threadData->threadId() == thread.threadId()) {
+            continue;
+        }
         tryCollectRootSet(thread, markQueue);
     }
 }
@@ -147,6 +179,9 @@ bool gc::mark::ConcurrentMark::tryTerminateMark(std::size_t& everSharedBatches) 
 
 void gc::mark::ConcurrentMark::flushMutatorQueues() noexcept {
     for (auto& mutator : *lockedMutatorsList_) {
+        if (threadData != nullptr && threadData->threadId() == mutator.threadId()) {
+            continue;
+        }
         mutator.gc().impl().gc().mark().flushAction_.construct();
     }
 
@@ -157,6 +192,9 @@ void gc::mark::ConcurrentMark::flushMutatorQueues() noexcept {
         while (true) {
             bool allDone = true;
             for (auto& mutator : *lockedMutatorsList_) {
+                if (threadData != nullptr && threadData->threadId() == mutator.threadId()) {
+                    continue;
+                }
                 auto& markData = mutator.gc().impl().gc().mark();
                 if (mutator.suspensionData().suspendedOrNative()) {
                     markData.ensureFlushActionExecuted();
@@ -171,12 +209,18 @@ void gc::mark::ConcurrentMark::flushMutatorQueues() noexcept {
 
     // It's guaranteed by the activator that no mutator thread would access somethingFlushed_ at this point.
     for (auto& mutator : *lockedMutatorsList_) {
+        if (threadData != nullptr && threadData->threadId() == mutator.threadId()) {
+            continue;
+        }
         mutator.gc().impl().gc().mark().flushAction_.destroy();
     }
 }
 
 void gc::mark::ConcurrentMark::resetMutatorFlags() {
     for (auto& mut : *lockedMutatorsList_) {
+        if (threadData != nullptr && threadData->threadId() == mut.threadId()) {
+            continue;
+        }
         mut.gc().impl().gc().clearMarkFlags();
     }
 }

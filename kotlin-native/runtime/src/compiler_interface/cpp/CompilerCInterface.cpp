@@ -10,6 +10,7 @@
 #include "Exceptions.h"
 #include "MemorySharedRefs.hpp"
 #include "Natives.h"
+#include "KString.h"
 
 #define touchType(type) type touch##type;
 #define touchFunction(function) void* touch##function() { return reinterpret_cast<void*>(&::function); }
@@ -28,6 +29,7 @@ touchType(AssociatedObjectTableRecord)
 
 touchType(ObjHeader)
 touchType(ArrayHeader)
+touchType(StringHeader)
 touchType(FrameOverlay)
 
 touchType(KRefSharedHolder)
@@ -37,6 +39,7 @@ touchFunction(AllocArrayInstance)
 touchFunction(InitAndRegisterGlobal)
 touchFunction(UpdateHeapRef)
 touchFunction(UpdateStackRef)
+touchFunction(ReadRef)
 touchFunction(UpdateVolatileHeapRef)
 touchFunction(CompareAndSwapVolatileHeapRef)
 touchFunction(CompareAndSetVolatileHeapRef)

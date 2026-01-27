@@ -6,6 +6,7 @@
 #include "SafePoint.hpp"
 
 #include <atomic>
+#include <pthread.h>
 
 #include "GCScheduler.hpp"
 #include "KAssert.h"
@@ -64,6 +65,26 @@ public:
 void safePointActionImpl(mm::ThreadData& threadData) noexcept {
     static thread_local bool recursion = false;
     RuntimeAssert(!recursion, "Recursive safepoint");
+
+    //只加载running线程寄存器， stack在collectRootForThread统一处理
+    if (mm::GlobalData::Instance().gc().isConservativeCompactOn()) {
+        std::lock_guard<std::mutex> lock(mm::GlobalData::Instance().mutexStackObjectRegistry);
+#ifdef KONAN_OHOS
+        //读取栈顶/栈底
+        pthread_attr_t attr;
+        void* stack_addr;
+        size_t stack_size;
+        memset(&attr, 0, sizeof(pthread_attr_t));
+        pthread_getattr_np(pthread_self(), &attr);
+        pthread_attr_getstack(&attr, &stack_addr, &stack_size);
+        pthread_attr_destroy(&attr);
+
+        threadData.setStackTop(reinterpret_cast<uintptr_t>(stack_addr));
+        threadData.setStackBottom(threadData.getStackTop() + stack_size);
+#endif
+        mm::GlobalData::Instance().getStackObjectRegistry().addRegistersARM64();
+    }
+
     AutoReset guard(&recursion, true);
 
     std::optional<SafePointSignpostInterval> signpost;

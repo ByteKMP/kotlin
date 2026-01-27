@@ -73,6 +73,30 @@ bool gc::isMarked(ObjHeader* object) noexcept {
     return true;
 }
 
+void gc::trySetCopyObj(ObjHeader* object, ObjHeader* copyObject) noexcept {
+
+}
+
+void gc::trySetGcRoot(ObjHeader* object) noexcept {
+
+}
+
+bool gc::isGcRoot(ObjHeader* object) noexcept {
+    return false;
+}
+
+bool gc::isCopying(ObjHeader* object) noexcept {
+    return false;
+}
+
+bool gc::isCopied(ObjHeader* object) noexcept {
+    return false;
+}
+
+ObjHeader* gc::copyObj(ObjHeader* object) noexcept {
+    return object;
+}
+
 ALWAYS_INLINE bool gc::tryResetMark(GC::ObjectData& objectData) noexcept {
     RuntimeAssert(false, "Should not reach here");
     return true;

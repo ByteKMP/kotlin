@@ -26,6 +26,7 @@ public:
         explicit Iterator(std::vector<ObjHeader*>::iterator iterator) : iterator_(iterator) {}
 
         ObjHeader** operator*() noexcept { return &*iterator_; }
+        ObjHeader** getObjectPtr() noexcept { return &*iterator_;}
 
         Iterator& operator++() noexcept {
             ++iterator_;

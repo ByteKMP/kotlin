@@ -58,9 +58,13 @@ internal class Linker(
         val includedBinariesLibraries = config.libraryToCache?.let { listOf(it.klib) }
                 ?: nativeDependencies.filterNot { config.cachedLibraries.isLibraryCached(it) }
         val includedBinaries = includedBinariesLibraries.map { (it as? KonanLibrary)?.includedPaths.orEmpty() }.flatten()
+        val nativeIncludedPaths = dependenciesTrackingResult.allNativeDependencies
+                .map { it.includedPaths }
+                .flatten()
+                .filter { it.endsWith(".${config.target.family.dynamicSuffix}") }
 
         val libraryProvidedLinkerFlags = dependenciesTrackingResult.allNativeDependencies.map { it.linkerOpts }.flatten()
-        return runLinker(outputFile, objectFiles, includedBinaries, libraryProvidedLinkerFlags, caches)
+        return runLinker(outputFile, objectFiles, (includedBinaries + nativeIncludedPaths).distinct(), libraryProvidedLinkerFlags, caches)
     }
 
     private fun asLinkerArgs(args: List<String>): List<String> {

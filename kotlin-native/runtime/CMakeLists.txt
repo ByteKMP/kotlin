@@ -32,6 +32,7 @@ add_executable(runtime
 	src/main/cpp/KotlinMath.cpp
 	src/main/cpp/Memory.cpp
 	src/main/cpp/MemorySharedRefs.cpp
+	src/main/cpp/NapiInteface.cpp
 	src/main/cpp/Natives.cpp
 	src/main/cpp/ObjCExceptions.cpp
 	src/main/cpp/Operator.cpp
@@ -47,6 +48,7 @@ add_executable(runtime
 	src/main/cpp/Types.cpp
 	src/main/cpp/Weak.cpp
 	src/main/cpp/Worker.cpp
+	src/main/cpp/BacktraceExtend.cpp
 	src/main/cpp/dlmalloc/malloc.cpp
 	src/main/cpp/dtoa/cbigint.cpp
 	src/main/cpp/dtoa/dblparse.cpp

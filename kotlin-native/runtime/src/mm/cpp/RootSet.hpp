@@ -27,7 +27,7 @@ public:
     };
 
     struct Value {
-        ObjHeader*& object;
+        ObjHeader** object;
         Source source;
 
         bool operator==(const Value& rhs) const noexcept { return object == rhs.object && source == rhs.source; }

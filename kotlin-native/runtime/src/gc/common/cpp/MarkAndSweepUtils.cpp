@@ -5,7 +5,14 @@
 
 #include "MarkAndSweepUtils.hpp"
 
+#ifdef KONAN_OHOS
+#include "qos/qos.h"
+#endif
+
 void kotlin::gc::stopTheWorld(GCHandle gcHandle, const char* reason) noexcept {
+#ifdef KONAN_OHOS
+    OH_QoS_SetThreadQoS(QOS_USER_INTERACTIVE);
+#endif
     mm::RequestThreadsSuspension(reason);
     gcHandle.suspensionRequested();
 
@@ -16,4 +23,8 @@ void kotlin::gc::stopTheWorld(GCHandle gcHandle, const char* reason) noexcept {
 void kotlin::gc::resumeTheWorld(kotlin::gc::GCHandle gcHandle) noexcept {
     mm::ResumeThreads();
     gcHandle.threadsAreResumed();
+
+#ifdef KONAN_OHOS
+    OH_QoS_ResetThreadQoS();
+#endif
 }

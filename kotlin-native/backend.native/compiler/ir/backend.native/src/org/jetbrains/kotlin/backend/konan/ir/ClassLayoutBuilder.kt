@@ -448,22 +448,25 @@ internal class ClassLayoutBuilder(val irClass: IrClass, val context: Context) {
     }
 
     private var fields: List<FieldInfo>? = null
+    private val fieldsLock = Any()
 
     private fun getFieldsInternal(llvm: CodegenLlvmHelpers): List<FieldInfo> {
         fields?.let { return it }
+        synchronized(fieldsLock) {
+            fields?.let { return it }
+            val superClass = irClass.getSuperClassNotAny()
+            val superFields = if (superClass != null) context.getLayoutBuilder(superClass).getFieldsInternal(llvm) else emptyList()
 
-        val superClass = irClass.getSuperClassNotAny()
-        val superFields = if (superClass != null) context.getLayoutBuilder(superClass).getFieldsInternal(llvm) else emptyList()
+            val declaredFields = getDeclaredFields(llvm)
+            val sortedDeclaredFields = if (irClass.hasAnnotation(KonanFqNames.noReorderFields))
+                declaredFields
+            else
+                declaredFields.sortedByDescending {
+                    with(llvm) { LLVMStoreSizeOfType(runtime.targetData, it.type.toLLVMType(this)) }
+                }
 
-        val declaredFields = getDeclaredFields(llvm)
-        val sortedDeclaredFields = if (irClass.hasAnnotation(KonanFqNames.noReorderFields))
-            declaredFields
-        else
-            declaredFields.sortedByDescending {
-                with(llvm) { LLVMStoreSizeOfType(runtime.targetData, it.type.toLLVMType(this)) }
-            }
-
-        return (superFields + sortedDeclaredFields).also { fields = it }
+            return (superFields + sortedDeclaredFields).also { fields = it }
+        }
     }
 
     val associatedObjects by lazy {

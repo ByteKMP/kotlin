@@ -1449,7 +1449,7 @@ internal abstract class FunctionGenerationContext(
                 switchThreadState(Runnable)
             }
             if (needSlots || needCleanupLandingpadAndLeaveFrame) {
-                call(llvm.enterFrameFunction, listOf(slotsPhi!!, llvm.int32(vars.skipSlots), llvm.int32(slotCount)))
+                call(llvm.enterFrameFunction, listOf(slotsPhi!!, llvm.int32(0), llvm.int32(slotCount)))
             } else {
                 check(!setCurrentFrameIsCalled)
             }

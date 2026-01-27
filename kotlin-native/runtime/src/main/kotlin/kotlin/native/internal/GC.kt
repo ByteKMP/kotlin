@@ -47,11 +47,20 @@ object GC {
     @GCUnsafeCall("Kotlin_native_internal_GC_collect")
     external fun collect()
 
+    @GCUnsafeCall("Kotlin_native_internal_GC_conservativeCompactCollect")
+    external fun conservativeCompactCollect()
+
     /**
      * Trigger new collection without waiting for its completion.
      */
      @GCUnsafeCall("Kotlin_native_internal_GC_schedule")
      external fun schedule()
+
+    @GCUnsafeCall("Kotlin_native_internal_GC_conservativeCompactSchedule")
+    external fun conservativeCompactSchedule()
+
+    @GCUnsafeCall("Kotlin_native_internal_GC_onAppStateChange")
+    external fun onAppStateChange(state: Int)
 
     /**
      * Deprecated and unused.
@@ -149,6 +158,27 @@ object GC {
      * Default: true
      */
     var autotune: Boolean by kotlin.native.runtime.GC::autotune
+
+    /**
+     * If true use smartGC
+     *
+     * Default: true
+     */
+    var smartGC: Boolean by kotlin.native.runtime.GC::smartGC
+
+    /**
+     * compact size trigger threshold
+     *
+     * Default: 400 MB
+     */
+    var compactSize: Long by kotlin.native.runtime.GC::compactSize
+
+    /**
+     * compact ratio smartGC
+     *
+     * Default: 0.18
+     */
+    var compactRatio: Float by kotlin.native.runtime.GC::compactRatio
 
 
     /**

@@ -110,6 +110,10 @@ class SpecialRefRegistry : private Pinned {
             return objAtomic().load(std::memory_order_relaxed);
         }
 
+        NO_INLINE void setRef(ObjHeader* object) noexcept {
+            objAtomic().store(object, std::memory_order_relaxed);
+        }
+
         OBJ_GETTER0(tryRef) noexcept {
             AssertThreadState(ThreadState::kRunnable);
             RETURN_RESULT_OF(mm::weakRefReadBarrier, objAtomic());
@@ -235,6 +239,11 @@ public:
             // Ignoring rc here. If someone nulls out rc during root
             // scanning, it's okay to be conservative and still make it a root.
             return node_->objAtomic().load(std::memory_order_relaxed);
+        }
+
+        void setNewObj(ObjHeader* newObj) {
+            //gc root目前会暂停线程，不用多线程处理
+            node_->obj_ = newObj;
         }
 
         RootsIterator& operator++() noexcept {

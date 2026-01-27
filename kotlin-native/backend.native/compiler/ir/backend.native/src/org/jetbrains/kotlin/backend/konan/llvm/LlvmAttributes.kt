@@ -16,10 +16,13 @@ import org.jetbrains.kotlin.konan.target.KonanTarget
  * Mimics parts of clang's `CodeGenModule::getDefaultFunctionAttributes`
  * that are required for Kotlin/Native compiler.
  */
-internal fun addDefaultLlvmFunctionAttributes(context: Context, llvmFunction: LLVMValueRef) {
+internal fun addDefaultLlvmFunctionAttributes(context: Context, llvmFunction: LLVMValueRef, functionName: String, sourceFilename: String) {
     if (shouldEnforceFramePointer(context)) {
         // Note: this is default for clang on at least on iOS and macOS.
         enforceFramePointer(llvmFunction, context)
+    }
+    if (!isHotFunction(context, functionName, sourceFilename)) {
+        addLlvmFunctionEnumAttribute(llvmFunction, LlvmFunctionAttribute.MinSize)
     }
 }
 
@@ -65,6 +68,12 @@ private fun enforceFramePointer(llvmFunction: LLVMValueRef, context: Context) {
     LLVMAddTargetDependentFunctionAttr(llvmFunction, "frame-pointer", fpKind)
 }
 
+private fun isHotFunction(context: Context, functionName: String, sourceFilename: String): Boolean {
+    val hotFunctions = context.config.hotFunctions
+    // TODO: LLVM 19 introduced a change to make semicolon the dedicated file name delimiter.
+    return hotFunctions.isEmpty() || hotFunctions.contains("$sourceFilename:$functionName")
+}
+
 interface LlvmAttribute {
     fun asAttributeKindId(): LLVMAttributeKindId
 }
@@ -100,4 +109,7 @@ sealed class LlvmFunctionAttribute(private val llvmAttributeName: String) : Llvm
     object NoInline : LlvmFunctionAttribute("noinline")
     object AlwaysInline : LlvmFunctionAttribute("alwaysinline")
     object SanitizeThread : LlvmFunctionAttribute("sanitize_thread")
+    object SanitizeAddress : LlvmFunctionAttribute("sanitize_address")
+    object MinSize : LlvmFunctionAttribute("minsize")
+    object SanitizeHWAddress : LlvmFunctionAttribute("sanitize_hwaddress")
 }

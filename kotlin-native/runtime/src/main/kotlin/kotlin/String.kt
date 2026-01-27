@@ -2,6 +2,7 @@
  * Copyright 2010-2018 JetBrains s.r.o. Use of this source code is governed by the Apache 2.0 license
  * that can be found in the LICENSE file.
  */
+@file:OptIn(ExperimentalForeignApi::class)
 
 package kotlin
 
@@ -10,6 +11,8 @@ import kotlin.native.internal.Frozen
 import kotlin.native.internal.GCUnsafeCall
 import kotlin.native.internal.IntrinsicType
 import kotlin.native.internal.TypedIntrinsic
+import kotlin.native.internal.NativePtr
+import kotlinx.cinterop.*
 
 @ExportTypeInfo("theStringTypeInfo")
 @OptIn(FreezingIsDeprecated::class)
@@ -51,6 +54,9 @@ public final class String : Comparable<String>, CharSequence {
     @GCUnsafeCall("Kotlin_String_compareTo")
     @kotlin.internal.IntrinsicConstEvaluation
     public external override fun compareTo(other: String): Int
+
+    @GCUnsafeCall("Kotlin_String_toNapiValue")
+    public external fun getNapiValue(env:NativePtr): NativePtr
 
     @GCUnsafeCall("Kotlin_String_getStringLength")
     private external fun getStringLength(): Int

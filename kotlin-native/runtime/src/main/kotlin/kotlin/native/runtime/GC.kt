@@ -162,6 +162,33 @@ public object GC {
         get() = getTuneThreshold()
         set(value) = setTuneThreshold(value)
 
+    /**
+     * If true use smartGC
+     *
+     * Default: true
+     */
+    public var smartGC: Boolean
+        get() = getSmartGC()
+        set(value) = setSmartGC(value)
+
+
+    /**
+     * compact size trigger threshold
+     *
+     * Default: 400 MB
+     */
+    public var compactSize: Long
+        get() = getCompactSize()
+        set(value) = setCompactSize(value)
+
+    /**
+     * memory ratio trigger threshold
+     *
+     * Default: 0.18
+     */
+    public var compactRatio: Float
+        get() = getCompactRatio()
+        set(value) = setCompactRatio(value)
 
     /**
      * Deprecated and unused.
@@ -446,6 +473,24 @@ public object GC {
 
     @GCUnsafeCall("Kotlin_native_internal_GC_getTuneThreshold")
     private external fun getTuneThreshold(): Boolean
+
+    @GCUnsafeCall("Kotlin_native_internal_GC_getSmartGC")
+    private external fun getSmartGC(): Boolean
+
+    @GCUnsafeCall("Kotlin_native_internal_GC_setSmartGC")
+    private external fun setSmartGC(value: Boolean)
+
+    @GCUnsafeCall("Kotlin_native_internal_GC_getCompactSize")
+    private external fun getCompactSize(): Long
+
+    @GCUnsafeCall("Kotlin_native_internal_GC_setCompactSize")
+    private external fun setCompactSize(value: Long)
+
+    @GCUnsafeCall("Kotlin_native_internal_GC_getCompactRatio")
+    private external fun getCompactRatio(): Float
+
+    @GCUnsafeCall("Kotlin_native_internal_GC_setCompactRatio")
+    private external fun setCompactRatio(value: Float)
 
     @GCUnsafeCall("Kotlin_native_internal_GC_setTuneThreshold")
     private external fun setTuneThreshold(value: Boolean)

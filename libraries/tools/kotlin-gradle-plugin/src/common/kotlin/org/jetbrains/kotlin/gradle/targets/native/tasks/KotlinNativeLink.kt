@@ -400,9 +400,16 @@ constructor(
                             add("-Xauto-cache-from=${cacheSettings.gradleUserHomeDir}")
                             add("-Xbackend-threads=${cacheSettings.threads}")
                             if (cacheSettings.icEnabled) {
+                                // Determine latin1Strings directory suffix
+                                val latin1StringsDir = when (binaryOptions["latin1Strings"]) {
+                                    "true" -> "enableLatin1Strings"
+                                    else -> "disableLatin1Strings"
+                                }
+                                
                                 val icCacheDir = cacheSettings.gradleBuildDir
                                     .resolve("kotlin-native-ic-cache")
                                     .resolve(binaryName)
+                                    .resolve(latin1StringsDir)
                                 icCacheDir.mkdirs()
                                 add("-Xenable-incremental-compilation")
                                 add("-Xic-cache-dir=$icCacheDir")

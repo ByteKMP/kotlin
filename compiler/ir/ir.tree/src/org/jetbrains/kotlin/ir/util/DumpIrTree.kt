@@ -445,7 +445,7 @@ class DumpIrTreeVisitor(
         if (isBound)
             owner.dumpInternal(label)
         else
-            printer.println("$label: UNBOUND ${javaClass.simpleName}")
+            printer.println("$label: $this")
     }
 
     private fun IrElement.dumpInternal(label: String? = null) {

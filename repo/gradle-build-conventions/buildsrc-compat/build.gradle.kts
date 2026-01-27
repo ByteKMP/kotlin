@@ -64,6 +64,7 @@ gradlePlugin {
 }
 
 repositories {
+    maven("https://maven.byted.org/repository/android_public")
     mavenCentral()
     google()
     maven("https://packages.jetbrains.team/maven/p/ij/intellij-dependencies")

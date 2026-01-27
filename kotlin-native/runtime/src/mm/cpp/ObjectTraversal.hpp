@@ -8,6 +8,7 @@
 
 #include <type_traits>
 
+#include "GC.hpp"
 #include "Memory.h"
 #include "Natives.h"
 #include "ReferenceOps.hpp"
@@ -24,6 +25,7 @@ ALWAYS_INLINE void traverseClassObjectFields(ObjHeader* object, F process) noexc
     RuntimeAssert(typeInfo != theArrayTypeInfo, "Must not be an array of objects");
     for (int index = 0; index < typeInfo->objOffsetsCount_; index++) {
         auto fieldPtr = reinterpret_cast<ObjHeader**>(reinterpret_cast<uintptr_t>(object) + typeInfo->objOffsets_[index]);
+        copyObjIncludePtr(fieldPtr, gc::kObjectType);
         process(mm::RefFieldAccessor(fieldPtr));
     }
 }
@@ -32,7 +34,9 @@ template <typename F>
 ALWAYS_INLINE void traverseArrayOfObjectsElements(ArrayHeader* array, F process) noexcept(noexcept(process(std::declval<mm::RefFieldAccessor>()))) {
     RuntimeAssert(array->type_info() == theArrayTypeInfo, "Must be an array of objects");
     for (uint32_t index = 0; index < array->count_; index++) {
-        process(mm::RefFieldAccessor(ArrayAddressOfElementAt(array, index)));
+        auto fieldPtr = ArrayAddressOfElementAt(array, index);
+        copyObjIncludePtr(fieldPtr, gc::kArrayType);
+        process(mm::RefFieldAccessor(fieldPtr));
     }
 }
 
@@ -43,12 +47,15 @@ void traverseObjectFields(ObjHeader* object, F process) noexcept(noexcept(proces
     if (typeInfo != theArrayTypeInfo) {
         for (int index = 0; index < typeInfo->objOffsetsCount_; index++) {
             auto fieldPtr = reinterpret_cast<ObjHeader**>(reinterpret_cast<uintptr_t>(object) + typeInfo->objOffsets_[index]);
+            copyObjIncludePtr(fieldPtr, gc::kObjectType);
             process(mm::RefFieldAccessor(fieldPtr));
         }
     } else {
         ArrayHeader* array = object->array();
         for (uint32_t index = 0; index < array->count_; index++) {
-            process(mm::RefFieldAccessor(ArrayAddressOfElementAt(array, index)));
+            auto fieldPtr = ArrayAddressOfElementAt(array, index);
+            copyObjIncludePtr(fieldPtr, gc::kArrayType);
+            process(mm::RefFieldAccessor(fieldPtr));
         }
     }
 }

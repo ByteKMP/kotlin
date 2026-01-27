@@ -12,6 +12,8 @@
 #include <llvm/Transforms/ObjCARC.h>
 #include <llvm/Transforms/Utils/Cloning.h>
 #include <llvm/Transforms/Instrumentation/ThreadSanitizer.h>
+#include <llvm/Transforms/Instrumentation/AddressSanitizer.h>
+#include <llvm/Transforms/Instrumentation/HWAddressSanitizer.h>
 #include <llvm/Support/Timer.h>
 
 using namespace llvm;
@@ -59,6 +61,15 @@ int LLVMInlineCall(LLVMValueRef call) {
 
 void LLVMAddThreadSanitizerPass(LLVMPassManagerRef PM) {
   unwrap(PM)->add(createThreadSanitizerLegacyPassPass());
+}
+
+void LLVMAddAddressSanitizerPass(LLVMPassManagerRef PM) {
+  unwrap(PM)->add(createAddressSanitizerFunctionPass());
+  unwrap(PM)->add(createModuleAddressSanitizerLegacyPassPass());
+}
+
+void LLVMAddHWAddressSanitizerPass(LLVMPassManagerRef PM) {
+  unwrap(PM)->add(createHWAddressSanitizerLegacyPassPass());
 }
 
 void LLVMSetTimePasses(int enabled) {

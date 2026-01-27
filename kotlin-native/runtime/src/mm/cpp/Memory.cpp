@@ -27,6 +27,10 @@
 #include "ThreadState.hpp"
 #include "Utils.hpp"
 #include "MemoryDump.hpp"
+#include "Logging.hpp"
+#include <cstring>
+#include <map>
+#include "WeakRef.hpp"
 
 using namespace kotlin;
 
@@ -147,6 +151,14 @@ extern "C" ALWAYS_INLINE OBJ_GETTER(AllocArrayInstance, const TypeInfo* typeInfo
     RETURN_RESULT_OF(mm::AllocateArray, threadData, typeInfo, static_cast<uint32_t>(elements));
 }
 
+extern "C" ALWAYS_INLINE OBJ_GETTER(AllocStringInstance, int32_t elements) {
+    ArrayHeader* result = AllocArrayInstance(theStringTypeInfo, (int32_t)elements + 1, OBJ_RESULT)->array();
+    KChar* c = CharArrayAddressOfElementAt(result, elements);
+    *c = (KChar)(0);
+    result->count_ -= 1;
+    RETURN_OBJ(result->obj());
+}
+
 extern "C" RUNTIME_NOTHROW void InitAndRegisterGlobal(ObjHeader** location, const ObjHeader* initialValue) {
     auto* threadData = mm::ThreadRegistry::Instance().CurrentThreadData();
     AssertThreadState(threadData, ThreadState::kRunnable);
@@ -172,6 +184,191 @@ extern "C" RUNTIME_NOTHROW void ZeroArrayRefs(ArrayHeader* array) {
 
 extern "C" ALWAYS_INLINE RUNTIME_NOTHROW void ZeroStackRef(ObjHeader** location) {
     mm::StackRefAccessor{location} = nullptr;
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW ObjHeader* ReadRef(ObjHeader** p) {
+    copyObjIncludePtr(p);
+    return  mm::RefAccessor<true>{p}.loadAtomic(std::memory_order_seq_cst);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void copyObjIncludePtr(ObjHeader** p, int type) {
+    if (p == nullptr) {
+        return;
+    }
+
+    ObjHeader* object = mm::RefAccessor<true>{p}.loadAtomic(std::memory_order_seq_cst);
+    copyObj(object, p, type);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW uint64_t computeArraySize(const TypeInfo* typeInfo, uint32_t count) {
+     uint64_t elementSize = static_cast<uint64_t>(-typeInfo->instanceSize_);
+     // This is true for now. May change with arrays of value types. Or with
+     // support of overaligned types.
+     size_t elementAlignment = elementSize;
+     // -(int32_t min) * uint32_t max cannot overflow uint64_t. And are capped
+     // at about half of uint64_t max.
+     auto elementsSize = elementSize * count;
+     return AlignUp<uint64_t>(AlignUp(sizeof(ArrayHeader), elementAlignment) + elementsSize, kotlin::kObjectAlignment);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW uint64_t computeObjectSize(const TypeInfo* typeInfo) {
+    return AlignUp<uint64_t>(typeInfo->instanceSize_, kotlin::kObjectAlignment);
+}
+
+static std::atomic<uint32_t> hashCodeSeed(987654321U + std::time(nullptr));
+extern "C" NO_INLINE RUNTIME_NOTHROW uint32_t generateIdentityHashCode() {
+    uint32_t expected_value, new_value;
+    do {
+        expected_value = hashCodeSeed.load(std::memory_order_relaxed);
+        new_value = expected_value * 1103515245 + 12345;
+    } while (!hashCodeSeed.compare_exchange_strong(expected_value, new_value));
+    return expected_value;
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW uint32_t getHashCode(ObjHeader* obj) {
+    if (!obj->heap()) {
+        //stack变量不会copy, 用地址即可，避免ExtraObjectData::Install检查objHeader低两位地址，触发panic
+        return reinterpret_cast<uintptr_t>(obj);;
+    }
+    auto* extraObject = &mm::ExtraObjectData::GetOrInstall(obj);
+    uint32_t hashcode = extraObject->getHashCode();
+    if (hashcode == 0) {
+        hashcode = generateIdentityHashCode();
+        extraObject->setHashCode(hashcode);
+    }
+    return hashcode;
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void updateWeakRef(ObjHeader* object) {
+    auto* extraObject = mm::ExtraObjectData::Get(object);
+    if (extraObject == nullptr) {
+        return;
+    }
+
+    ObjHeader* weakReference = extraObject->GetRegularWeakReferenceImpl();
+    if (weakReference != nullptr) {
+        //TODO 更新reffered新对象，RegularWeakReferenceImpl直接使用编译失败，按照地址偏移访问
+        uint8_t* referred = (uint8_t*)weakReference + 16;
+        *(reinterpret_cast<ObjHeader**>(referred)) = object;
+        //更新weakRef Node
+        mm::WeakRef* weakRef = reinterpret_cast<mm::WeakRef*>((uint8_t*)weakReference + 8);
+        if (weakRef != nullptr) {
+            weakRef->setRef(object);
+        }
+    }
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void setWeakRefGcRoot(ObjHeader* object) {
+    auto* extraObject = mm::ExtraObjectData::Get(object);
+    if (extraObject != nullptr) {
+        ObjHeader* weakReference = extraObject->GetRegularWeakReferenceImpl();
+        if (weakReference != nullptr && !gc::isMarked(weakReference) && !gc::isGcRoot(weakReference)) {
+            gc::trySetGcRoot(weakReference);
+        }
+    }
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void copyObj(ObjHeader* object, ObjHeader** newObjAddr, int type) {
+    //兼容pmcs，防止threaddata == null崩溃
+    if (!mm::ThreadRegistry::IsCurrentThreadRegistered()) {
+        return;
+    }
+
+    auto *threadData = mm::ThreadRegistry::Instance().CurrentThreadData();
+    if (isNullOrMarker(object) || threadData == nullptr || !threadData->gc().isMarking() || !object->heap() || gc::isMarked(object)) {
+        return;
+    }
+
+    const TypeInfo* typeInfo = object->type_info();
+    auto* extraObject = mm::ExtraObjectData::Get(object);
+    //1.gc root直接跳过
+    //2.判断是否在stack，stack变量直接跳过不执行copy
+    //3.判断array中的每个元素在stack，array直接跳过不copy
+    if (type >= gc::kGcRootType ||
+        mm::GlobalData::Instance().getStackObjectRegistry().containsObj(object) ||
+        (typeInfo->IsArray() && mm::GlobalData::Instance().getStackObjectRegistry().containsArray(object))) {
+        if (!gc::isGcRoot(object)) {
+            gc::trySetGcRoot(object);
+        }
+        //skip weakref copy
+        setWeakRefGcRoot(object);
+        return;
+    }
+
+    if (gc::isCopied(object)) {
+        UpdateStackRef(newObjAddr, gc::copyObj(object));
+        return;
+    }
+
+    //cas多线程状态设置开始状态
+    if (!gc::isCopying(object))  {
+        gc::trySetCopyObj(object, reinterpret_cast<ObjHeader*>(gc::kObjectCopy));
+    } else {
+        //否则等待copy完成
+        while (gc::isCopying(object)) {};
+        if (gc::isCopied(object)) {
+            UpdateStackRef(newObjAddr, gc::copyObj(object));
+        }
+        return;
+    }
+
+    ObjHeader* newObj = nullptr;
+    uint64_t size = 0;
+    if (typeInfo->IsArray()) {
+        ArrayHeader* array = reinterpret_cast<ArrayHeader*>(object);
+        //为了兼容鸿蒙判断string末尾0问题，后续需要删掉theStringTypeInfo == object->type_info()代码块
+        uint32_t count = array->count_;
+        if (theStringTypeInfo == object->type_info()) {
+            count++;
+        }
+        auto* newArray = threadData->allocator().allocateArray(typeInfo, static_cast<uint32_t>(count));
+        if (theStringTypeInfo == object->type_info()) {
+            newArray->count_--;
+        }
+        newObj = newArray->obj();
+        // Prevents unsafe class publication (see KT-58995).
+        // Also important in case of the concurrent GC mark phase.
+        std::atomic_thread_fence(std::memory_order_release);
+
+        int8_t* body = reinterpret_cast<int8_t*>(object);
+        int8_t* newBody = reinterpret_cast<int8_t*>(newObj);
+        size = computeArraySize(typeInfo, array->count_);
+        std::memcpy(newBody, body, size);
+    } else {
+        newObj = threadData->allocator().allocateObject(typeInfo);
+        // Prevents unsafe class publication (see KT-58995).
+        // Also important in case of the concurrent GC mark phase.
+        std::atomic_thread_fence(std::memory_order_release);
+        size = computeObjectSize(typeInfo);
+        std::memcpy(reinterpret_cast<int8_t *>(newObj) + sizeof(ObjHeader), reinterpret_cast<int8_t *>(object) + sizeof(ObjHeader),
+                     size - sizeof(ObjHeader));
+    }
+    mm::GlobalData::Instance().getSmartGC().addConservativeCompactSize(size);
+
+    //改成新对象引用新的extraData
+    if (extraObject != nullptr) {
+        auto* newExtraObject = &mm::ExtraObjectData::GetOrInstall(newObj);
+        newExtraObject->setFlags(extraObject->getFlags());
+        newExtraObject->setHashCode(extraObject->getHashCode());
+        //weakRef和自己一样也不copy
+        ObjHeader* weakReference = extraObject->GetRegularWeakReferenceImpl();
+        if (weakReference != nullptr && weakReference != object) {
+            newExtraObject->GetOrSetRegularWeakReferenceImpl(newObj, weakReference);
+            //skip weakRef copy
+            setWeakRefGcRoot(newObj);
+            updateWeakRef(newObj);
+        }
+
+        //for ios
+#ifdef KONAN_OBJC_INTEROP
+        if (extraObject->HasAssociatedObject()) {
+           newExtraObject->setAssociatedObject(extraObject->getAssociatedObject());
+        }
+#endif
+    }
+
+    gc::trySetCopyObj(object, newObj);
+    UpdateStackRef(newObjAddr, newObj);
 }
 
 extern "C" ALWAYS_INLINE RUNTIME_NOTHROW void UpdateStackRef(ObjHeader** location, const ObjHeader* object) {
@@ -289,8 +486,22 @@ extern "C" void Kotlin_native_internal_GC_collect(ObjHeader*) {
     mm::GlobalData::Instance().gcScheduler().scheduleAndWaitFinalized();
 }
 
+extern "C" void Kotlin_native_internal_GC_conservativeCompactCollect(ObjHeader*) {
+    mm::GlobalData::Instance().gc().setConservativeCompact(kotlin::gc::GC::COMPACT_ON);
+    mm::GlobalData::Instance().gcScheduler().scheduleAndWaitFinalized();
+}
+
 extern "C" void Kotlin_native_internal_GC_schedule(ObjHeader*) {
     mm::GlobalData::Instance().gcScheduler().schedule();
+}
+
+extern "C" void Kotlin_native_internal_GC_conservativeCompactSchedule(ObjHeader*) {
+    mm::GlobalData::Instance().gc().setConservativeCompact(kotlin::gc::GC::COMPACT_ON);
+    mm::GlobalData::Instance().gcScheduler().schedule();
+}
+
+extern "C" void Kotlin_native_internal_GC_onAppStateChange(ObjHeader*, size_t state) {
+    mm::GlobalData::Instance().getSmartGC().onAppStateChange(state);
 }
 
 extern "C" RUNTIME_NOTHROW bool Kotlin_native_runtime_Debugging_dumpMemory(ObjHeader*, int fd) {
@@ -368,6 +579,30 @@ extern "C" void Kotlin_native_internal_GC_setTuneThreshold(ObjHeader*, KBoolean 
 
 extern "C" KBoolean Kotlin_native_internal_GC_getTuneThreshold(ObjHeader*) {
     return mm::GlobalData::Instance().gcScheduler().config().autoTune.load();
+}
+
+extern "C" void Kotlin_native_internal_GC_setSmartGC(ObjHeader*, KBoolean value) {
+    mm::GlobalData::Instance().gcScheduler().config().smartGC = value;
+}
+
+extern "C" KBoolean Kotlin_native_internal_GC_getSmartGC(ObjHeader*) {
+    return mm::GlobalData::Instance().gcScheduler().config().smartGC.load();
+}
+
+extern "C" void Kotlin_native_internal_GC_setCompactSize(ObjHeader*, size_t size) {
+    mm::GlobalData::Instance().gcScheduler().config().compactSize = size;
+}
+
+extern "C" size_t Kotlin_native_internal_GC_getCompactSize(ObjHeader*) {
+    return mm::GlobalData::Instance().gcScheduler().config().compactSize.load();
+}
+
+extern "C" float Kotlin_native_internal_GC_getCompactRatio(ObjHeader*) {
+    return mm::GlobalData::Instance().gcScheduler().config().compactRatio.load();
+}
+
+extern "C" void Kotlin_native_internal_GC_setCompactRatio(ObjHeader*, float ratio) {
+    mm::GlobalData::Instance().gcScheduler().config().compactRatio = ratio;
 }
 
 extern "C" KLong Kotlin_native_internal_GC_getRegularGCIntervalMicroseconds(ObjHeader*) {

@@ -12,7 +12,7 @@ import java.util.*
  * Base implementation of an actions executor that executes them once.
  */
 internal abstract class SingleAction {
-    private val performedActions = WeakHashMap<Project, MutableSet<String>>()
+    private val performedActions = Collections.synchronizedMap(WeakHashMap<Project, MutableSet<String>>())
 
     /**
      * Calculates a part of a key that is used to determine whether an action from [run] was already executed

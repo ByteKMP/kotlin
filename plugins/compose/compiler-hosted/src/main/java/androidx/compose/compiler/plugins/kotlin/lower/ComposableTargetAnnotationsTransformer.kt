@@ -39,10 +39,12 @@ import androidx.compose.compiler.plugins.kotlin.inference.TypeAdapter
 import androidx.compose.compiler.plugins.kotlin.inference.deserializeScheme
 import androidx.compose.compiler.plugins.kotlin.inference.mergeWith
 import androidx.compose.compiler.plugins.kotlin.irTrace
+import org.jetbrains.kotlin.backend.common.CodegenUtil
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.descriptors.Modality
 import org.jetbrains.kotlin.ir.IrElement
+import org.jetbrains.kotlin.ir.IrFileEntry
 import org.jetbrains.kotlin.ir.IrStatement
 import org.jetbrains.kotlin.ir.UNDEFINED_OFFSET
 import org.jetbrains.kotlin.ir.declarations.IrFile
@@ -220,7 +222,15 @@ class ComposableTargetAnnotationsTransformer(
             ComposableInferredTargetClass != null &&
             ComposableOpenTargetClass != null
         ) {
-            module.transformChildrenVoid(this)
+            try {
+                module.transformChildrenVoid(this)
+            } catch (e: Throwable) {
+                CodegenUtil.reportBackendException(e, "ComposableTargetAnnotationsTransformer", currentFile?.fileEntry?.name){ offset ->
+                    currentFile?.fileEntry?.takeIf { it.supportsDebugInfo }
+                        ?.getLineAndColumnNumbers(offset)
+                        ?.let { Pair(it.line, it.column) }
+                }
+            }
         }
     }
 

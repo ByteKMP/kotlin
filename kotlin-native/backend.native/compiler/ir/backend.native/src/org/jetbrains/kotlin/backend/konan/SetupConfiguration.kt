@@ -197,6 +197,15 @@ fun CompilerConfiguration.setupFromArguments(arguments: K2NativeCompilerArgument
         put(SHORT_MODULE_NAME, it)
     }
     put(FAKE_OVERRIDE_VALIDATOR, arguments.fakeOverrideValidator)
+
+    put(PARALLEL_BUILD_LIBRARY_CACHE, arguments.parallelBuildLibraryCache)
+
+    // Parse parallel cache threads configuration
+    val parallelCacheThreads = parseParallelCacheThreads(arguments.parallelCacheThreads)
+    if (parallelCacheThreads > 0) {
+        put(PARALLEL_BUILD_LIBRARY_CACHE_THREADS, parallelCacheThreads)
+    }
+
     putIfNotNull(PRE_LINK_CACHES, parsePreLinkCachesValue(this@setupFromArguments, arguments.preLinkCaches))
     putIfNotNull(OVERRIDE_KONAN_PROPERTIES, parseOverrideKonanProperties(arguments, this@setupFromArguments))
     putIfNotNull(DESTROY_RUNTIME_MODE, when (arguments.destroyRuntimeMode) {
@@ -316,7 +325,20 @@ fun CompilerConfiguration.setupFromArguments(arguments: K2NativeCompilerArgument
 
     if (arguments.manifestNativeTargets != null)
         putIfNotNull(MANIFEST_NATIVE_TARGETS, parseManifestNativeTargets(arguments.manifestNativeTargets!!))
+
+    putIfNotNull(LLVM_PROFDATA_PATH, arguments.llvmProfdataPath)
+    putIfNotNull(LLVM_PROFDATA_DEBUG_INFO_PATH, arguments.llvmProfdataDebugInfoPath)
+    put(HOT_FUNCTION_PERCENTAGE, arguments.hotFunctionPercentage.toInt())
 }
+
+private fun parseParallelCacheThreads(stringValue: String): Int {
+    val value = stringValue.toIntOrNull()
+            ?: throw KonanCompilationException("Cannot parse -Xparallel-cache-threads value: \"$stringValue\". Please use an integer number")
+    if (value < 0)
+        throw KonanCompilationException("-Xparallel-cache-threads value cannot be negative")
+    return value
+}
+
 
 private fun String.absoluteNormalizedFile() = java.io.File(this).absoluteFile.normalize()
 
@@ -331,6 +353,7 @@ internal fun CompilerConfiguration.setupCommonOptionsForCaches(konanConfig: Kona
     put(BinaryOptions.gc, konanConfig.gc)
     put(BinaryOptions.gcSchedulerType, konanConfig.gcSchedulerType)
     put(BinaryOptions.runtimeAssertionsMode, konanConfig.runtimeAssertsMode)
+    put(BinaryOptions.latin1Strings, konanConfig.latin1Strings)
     put(LAZY_IR_FOR_CACHES, konanConfig.lazyIrForCaches)
     put(CommonConfigurationKeys.PARALLEL_BACKEND_THREADS, konanConfig.threadsCount)
     putIfNotNull(KONAN_DATA_DIR, konanConfig.distribution.localKonanDir.absolutePath)

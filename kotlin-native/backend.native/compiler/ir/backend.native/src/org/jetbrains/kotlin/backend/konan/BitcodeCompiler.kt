@@ -52,7 +52,12 @@ internal class BitcodeCompiler(
         }
         val flags = overrideClangOptions.takeIf(List<String>::isNotEmpty)
                 ?: mutableListOf<String>().apply {
-                    addNonEmpty(configurables.clangFlags)
+                    if (config.configuration.get(BinaryOptions.sanitizer) == SanitizerKind.HWADDRESS) {
+                        addNonEmpty(listOf("-cc1","-emit-obj", "-fsanitize=hwaddress", "-mllvm","-hwasan-globals=0", "-x","ir","-fno-emulated-tls"))
+                    }
+                    else {
+                        addNonEmpty(configurables.clangFlags)
+                    }
                     addNonEmpty(listOf("-triple", targetTriple.toString()))
                     if (configurables is ZephyrConfigurables) {
                         addNonEmpty(configurables.constructClangCC1Args())

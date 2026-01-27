@@ -8,10 +8,12 @@
 
 #include "Allocator.hpp"
 #include "AppStateTracking.hpp"
+#include "ConservativeGc.hpp"
 #include "GC.hpp"
 #include "GCScheduler.hpp"
 #include "GlobalsRegistry.hpp"
 #include "ManuallyScoped.hpp"
+#include "SmartGc.hpp"
 #include "SpecialRefRegistry.hpp"
 #include "ThreadRegistry.hpp"
 #include "Utils.hpp"
@@ -35,6 +37,9 @@ public:
     alloc::Allocator& allocator() noexcept { return allocator_; }
     gc::GC& gc() noexcept { return gc_; }
     AppStateTracking& appStateTracking() noexcept { return appStateTracking_; }
+    std::mutex mutexStackObjectRegistry;
+    StackObjectRegistry& getStackObjectRegistry() noexcept { return stackObjectRegistry; }
+    SmartGC& getSmartGC() noexcept { return smartGc; }
 
 private:
     friend class ManuallyScoped<GlobalData>;
@@ -49,6 +54,8 @@ private:
     gcScheduler::GCScheduler gcScheduler_;
     alloc::Allocator allocator_;
     gc::GC gc_{allocator_, gcScheduler_};
+    StackObjectRegistry stackObjectRegistry;
+    SmartGC smartGc;
 };
 
 } // namespace mm

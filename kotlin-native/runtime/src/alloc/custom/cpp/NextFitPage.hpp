@@ -21,7 +21,7 @@ namespace kotlin::alloc {
 
 class alignas(kPageAlignment) NextFitPage : public AnyPage<NextFitPage> {
 public:
-    static inline constexpr const size_t SIZE = 256 * KiB;
+    static inline constexpr const size_t SIZE = 64 * KiB;
 
     static inline constexpr int cellCount() {
         return (SIZE - sizeof(NextFitPage)) / sizeof(Cell);
@@ -38,6 +38,10 @@ public:
     static NextFitPage* Create(uint32_t cellCount) noexcept;
 
     void Destroy() noexcept;
+
+    void ReusePages(uint32_t blockSize) noexcept;
+
+    void RecyclePages() noexcept;
 
     // Tries to allocate in current page, returns null if no free block in page is big enough
     uint8_t* TryAllocate(uint32_t blockSize) noexcept;

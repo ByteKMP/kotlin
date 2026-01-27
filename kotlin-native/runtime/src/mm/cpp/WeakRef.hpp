@@ -43,6 +43,19 @@ public:
         node->dispose();
     }
 
+    NO_INLINE void setRef(ObjHeader* object) noexcept {
+        if (node_ != nullptr) {
+            node_->setRef(object);
+        }
+    }
+
+    NO_INLINE ObjHeader* ref() noexcept {
+        if (node_ != nullptr) {
+            return node_->ref();
+        }
+        return nullptr;
+    }
+
     // Safely dereference weak reference. Returns null if the underlying object
     // is not alive.
     OBJ_GETTER0(tryRef) const noexcept {

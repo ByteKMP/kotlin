@@ -3,6 +3,7 @@ pluginManagement {
     apply(from = "../scripts/kotlin-bootstrap.settings.gradle.kts")
 
     repositories {
+        maven(url = "https://maven.byted.org/repository/android_public")
         maven(url = "https://maven.pkg.jetbrains.space/kotlin/p/kotlin/kotlin-dependencies")
         mavenCentral()
         gradlePluginPortal()

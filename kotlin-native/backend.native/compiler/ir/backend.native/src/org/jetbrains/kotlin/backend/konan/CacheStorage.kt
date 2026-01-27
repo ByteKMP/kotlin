@@ -21,12 +21,16 @@ internal class CacheStorage(private val generationState: NativeGenerationState) 
                 // For caches the output file is a directory. It might be already created,
                 // we have to delete it in order for the next renaming operation to succeed.
                 val tempDirectoryForRemoval = File(outputFiles.mainFileName + "-to-remove")
-                if (!outputFiles.mainFile.renameTo(tempDirectoryForRemoval))
+                if (!outputFiles.mainFile.renameTo(tempDirectoryForRemoval)) {
+                    println("[Konan]Failed to rename to ${outputFiles.mainFile.absolutePath} when mainFile already exists")
                     return
+                }
                 tempDirectoryForRemoval.deleteRecursively()
             }
-            if (!outputFiles.tempCacheDirectory!!.renameTo(outputFiles.mainFile))
+            if (!outputFiles.tempCacheDirectory!!.renameTo(outputFiles.mainFile)) {//如果重命名失败，则要删除中间文件
+                println("[Konan]Failed to rename to ${outputFiles.mainFile.absolutePath}")
                 outputFiles.tempCacheDirectory.deleteRecursively()
+            }
         }
     }
 

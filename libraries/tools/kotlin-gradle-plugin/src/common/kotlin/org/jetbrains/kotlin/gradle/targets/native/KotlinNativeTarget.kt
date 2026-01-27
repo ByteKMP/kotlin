@@ -194,6 +194,18 @@ internal suspend fun getHostSpecificMainSharedSourceSets(project: Project): Set<
         .toSet()
 }
 
+abstract class KotlinNativeTargetWithoutTests @Inject constructor(
+    project: Project,
+    konanTarget: KonanTarget,
+) : KotlinNativeTarget(project, konanTarget) {
+    // sync 阶段会调用 testRuns 获取 test 相关运行 task
+    // 且 as 有 bug，如果没有这个字段则会实例化所有 task 后进行查找
+    // 这样可以让 sync 时找不到 tasks
+    val testRuns: NamedDomainObjectContainer<*>?
+        get() {
+            return null
+        }
+}
 
 abstract class KotlinNativeTargetWithTests<T : KotlinNativeBinaryTestRun>(
     project: Project,

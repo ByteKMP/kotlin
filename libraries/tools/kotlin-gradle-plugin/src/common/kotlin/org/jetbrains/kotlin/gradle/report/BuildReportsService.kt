@@ -88,6 +88,8 @@ class BuildReportsService {
             JsonReportService(it, parameters.projectName).process(buildData, loggerAdapter)
         }
 
+        executorService.submit { reportBuildSummary(buildOperationRecords, failureMessages, parameters) }
+
         //It's expected that bad internet connection can cause a significant delay for big project
         executorService.shutdown()
     }
@@ -147,6 +149,63 @@ class BuildReportsService {
         )
 
         parameters.httpService?.sendData(buildFinishData, loggerAdapter)
+    }
+
+    private fun reportBuildSummary(
+        buildOperationRecords: Collection<BuildOperationRecord>,
+        failureMessages: List<String>,
+        parameters: BuildReportParameters,
+    ) {
+        // git branch
+        val gitBranch = runCommand(
+            parameters.projectDir,
+            "is not set",
+            listOf("git", "rev-parse", "--abbrev-ref", "HEAD")
+        )
+        // git user
+        val gitUser =
+            runCommand(
+                parameters.projectDir,
+                "is not set",
+                listOf("git", "config", "user.email")
+            )
+        // git repo
+        val gitRepo =
+            runCommand(
+                parameters.projectDir,
+                "is not set",
+                listOf("git", "config", "--get", "remote.origin.url")
+            )
+        val hasError = failureMessages.isNotEmpty()
+        val tags = collectKMPTags(buildOperationRecords)
+        // 上报信息
+        val buildFinishData = BuildFinishSummaryData(
+            projectName = parameters.projectName,
+            startParameters = parameters.startParameters,
+            buildUuid = buildUuid,
+            label = parameters.label,
+            totalTime = TimeUnit.NANOSECONDS.toMillis((System.nanoTime() - startTime)),
+            finishTime = System.currentTimeMillis(),
+            hostName = hostName ?: "Unknow",
+            tags = tags,
+            gitBranch = gitBranch,
+            gitUser = gitUser,
+            gitRepo = gitRepo,
+            hasError = hasError
+        )
+        parameters.byteKmpService.sendData(buildFinishData.toReportData(), loggerAdapter)
+    }
+
+    private fun runCommand(projectDir: File, fallbackResult: String, commands: List<String>): String {
+        try {
+            return ProcessBuilder(commands.toList())
+                .directory(projectDir)
+                .start().also { it.waitFor(5, TimeUnit.SECONDS) }
+                .inputStream.reader().readText().trim()
+        } catch (e: Exception) {
+            log.warn("Execute command failed: ${commands.joinToString(" ")}")
+            return fallbackResult;
+        }
     }
 
     private fun BuildStartParameters.includeVerboseEnvironment(verboseEnvironment: Boolean): BuildStartParameters {
@@ -419,6 +478,7 @@ data class BuildReportParameters(
     val startParameters: BuildStartParameters,
     val reportingSettings: ReportingSettings,
     val httpService: HttpReportService?,
+    val byteKmpService: ByteKMPReportService,
 
     val projectDir: File,
     val label: String?,

@@ -13,7 +13,7 @@ plugins {
 
 nativeDependenciesDownloader {
     repositoryURL.set("https://cache-redirector.jetbrains.com/download.jetbrains.com/kotlin/native")
-    val url = kotlinBuildProperties.getOrNull("kotlin.natvie.bytedanceRepositoryURL")?.toString()
+    val url = kotlinBuildProperties.getOrNull("kotlin.native.bytedanceRepositoryURL")?.toString()
             ?:"https://artifact.bytedance.com/repository/releases/com/bytedance/kotlin/native/dependency/"
     bytedanceRepositoryURL.set(url)
     dependenciesDirectory.set(DependencyDirectories.getDependenciesRoot(kotlinBuildProperties.konanDataDir))

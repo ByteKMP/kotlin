@@ -5,6 +5,8 @@
 
 package org.jetbrains.kotlin.fir.deserialization
 
+import org.jetbrains.kotlin.descriptors.EffectiveVisibility
+import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.descriptors.Modality
 import org.jetbrains.kotlin.fir.FirModuleData
 import org.jetbrains.kotlin.fir.FirSession
@@ -34,6 +36,8 @@ import org.jetbrains.kotlin.metadata.deserialization.*
 import org.jetbrains.kotlin.name.CallableId
 import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.name.FqName
+import org.jetbrains.kotlin.name.SpecialNames
+import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.name.StandardClassIds
 import org.jetbrains.kotlin.protobuf.MessageLite
 import org.jetbrains.kotlin.serialization.deserialization.ProtoEnumFlags
@@ -312,6 +316,7 @@ class FirMemberDeserializer(private val c: FirDeserializationContext) {
                 valueParameters += local.memberDeserializer.valueParameters(
                     listOf(proto.setterValueParameter),
                     symbol,
+                    classBuilderForAnnotationConstructor = null,
                     proto,
                     AbstractAnnotationDeserializer.CallableKind.PROPERTY_SETTER,
                     classProto
@@ -552,6 +557,7 @@ class FirMemberDeserializer(private val c: FirDeserializationContext) {
             valueParameters += local.memberDeserializer.valueParameters(
                 proto.valueParameterList,
                 symbol,
+                classBuilderForAnnotationConstructor = null,
                 proto,
                 AbstractAnnotationDeserializer.CallableKind.OTHERS,
                 classProto
@@ -634,6 +640,7 @@ class FirMemberDeserializer(private val c: FirDeserializationContext) {
             valueParameters += local.memberDeserializer.valueParameters(
                 proto.valueParameterList,
                 symbol,
+                classBuilder,
                 proto,
                 AbstractAnnotationDeserializer.CallableKind.OTHERS,
                 classProto,
@@ -652,8 +659,20 @@ class FirMemberDeserializer(private val c: FirDeserializationContext) {
         }
     }
 
-    private fun defaultValue(flags: Int): FirExpression? {
+    private fun defaultValue(
+        flags: Int,
+        parameterName: Name,
+        classBuilderForAnnotationConstructor: FirRegularClassBuilder?
+    ): FirExpression? {
         if (Flags.DECLARES_DEFAULT_VALUE.get(flags)) {
+            if (classBuilderForAnnotationConstructor?.classKind == ClassKind.ANNOTATION_CLASS) {
+                // `annotationParameterDefaultValue` is written to value parameters since 2.2.0, see KT-59526
+                // if the library was compiled with older version, we need to extract the initializer from the corresponding property
+                val property = classBuilderForAnnotationConstructor.declarations
+                    .filterIsInstance<FirProperty>()
+                    .firstOrNull() { it.name == parameterName }
+                return property?.initializer ?: buildExpressionStub()
+            }
             return buildExpressionStub()
         }
         return null
@@ -662,6 +681,7 @@ class FirMemberDeserializer(private val c: FirDeserializationContext) {
     private fun valueParameters(
         valueParameters: List<ProtoBuf.ValueParameter>,
         functionSymbol: FirFunctionSymbol<*>,
+        classBuilderForAnnotationConstructor: FirRegularClassBuilder?,
         callableProto: MessageLite,
         callableKind: AbstractAnnotationDeserializer.CallableKind,
         classProto: ProtoBuf.Class?,
@@ -678,7 +698,7 @@ class FirMemberDeserializer(private val c: FirDeserializationContext) {
                 this.name = name
                 symbol = FirValueParameterSymbol(name)
                 resolvePhase = FirResolvePhase.ANALYZED_DEPENDENCIES
-                defaultValue = defaultValue(flags)
+                defaultValue = defaultValue(flags, name, classBuilderForAnnotationConstructor)
                 if (addDefaultValue) {
                     defaultValue = buildExpressionStub()
                 }

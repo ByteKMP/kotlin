@@ -76,10 +76,10 @@ public:
     }
 
 private:
-    PageStore<FixedBlockPage> fixedBlockPages_[FixedBlockPage::MAX_BLOCK_SIZE + 1];
-    PageStore<NextFitPage> nextFitPages_;
-    PageStore<SingleObjectPage> singleObjectPages_;
-    PageStore<ExtraObjectPage> extraObjectPages_;
+    PageStore<FixedBlockPage, true> fixedBlockPages_[FixedBlockPage::MAX_BLOCK_SIZE + 1];
+    PageStore<NextFitPage, true> nextFitPages_;
+    PageStore<SingleObjectPage, false> singleObjectPages_;
+    PageStore<ExtraObjectPage, true> extraObjectPages_;
 
     FinalizerQueue pendingFinalizerQueue_;
     std::mutex pendingFinalizerQueueMutex_;

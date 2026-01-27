@@ -43,6 +43,8 @@
 #endif
 #define NO_INLINE __attribute__((noinline))
 
+#define PERFORMANCE_INLINE __attribute__((annotate("performance_inline")))
+
 #define OPTNONE __attribute__((optnone))
 
 #define THREAD_LOCAL_VARIABLE __thread

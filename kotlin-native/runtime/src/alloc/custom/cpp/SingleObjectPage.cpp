@@ -60,4 +60,14 @@ std::vector<uint8_t*> SingleObjectPage::GetAllocatedBlocks() noexcept {
     return allocated;
 }
 
+void SingleObjectPage::ReusePages(uint32_t blockSize) noexcept {
+    CustomAllocError("SingleObjectPage can't ReusePages()");
+    abort();
+}
+
+void SingleObjectPage::RecyclePages() noexcept {
+    CustomAllocError("SingleObjectPage can't RecyclePages()");
+    abort();
+}
+
 } // namespace kotlin::alloc

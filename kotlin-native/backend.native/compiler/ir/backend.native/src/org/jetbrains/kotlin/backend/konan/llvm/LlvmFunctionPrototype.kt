@@ -202,7 +202,7 @@ internal class LlvmFunctionProto(
 
     fun createLlvmFunction(context: Context, llvmModule: LLVMModuleRef): LlvmCallable {
         val function = LLVMAddFunction(llvmModule, name, signature.llvmFunctionType)!!
-        addDefaultLlvmFunctionAttributes(context, function)
+        addDefaultLlvmFunctionAttributes(context, function, name, llvmModule.getSourceFilename())
         addTargetCpuAndFeaturesAttributes(context, function)
         signature.addFunctionAttributes(function)
         LLVMSetLinkage(function, linkage)

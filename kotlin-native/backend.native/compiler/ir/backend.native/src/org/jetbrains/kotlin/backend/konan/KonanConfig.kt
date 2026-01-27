@@ -18,6 +18,7 @@ import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.config.IrVerificationMode
 import org.jetbrains.kotlin.config.KotlinCompilerVersion
 import org.jetbrains.kotlin.ir.linkage.partial.partialLinkageConfig
+import org.jetbrains.kotlin.konan.exec.Command
 import org.jetbrains.kotlin.konan.file.File
 import org.jetbrains.kotlin.konan.library.KonanLibrary
 import org.jetbrains.kotlin.konan.properties.loadProperties
@@ -64,7 +65,7 @@ class KonanConfig(val project: Project, val configuration: CompilerConfiguration
     val assertsEnabled = configuration.getBoolean(KonanConfigKeys.ENABLE_ASSERTIONS)
     val sanitizer = configuration.get(BinaryOptions.sanitizer)?.takeIf {
         when {
-            it != SanitizerKind.THREAD -> "${it.name} sanitizer is not supported yet"
+            // it != SanitizerKind.THREAD -> "${it.name} sanitizer is not supported yet"
             produce == CompilerOutputKind.STATIC -> "${it.name} sanitizer is unsupported for static library"
             produce == CompilerOutputKind.FRAMEWORK && produceStaticFramework -> "${it.name} sanitizer is unsupported for static framework"
             it !in target.supportedSanitizers() -> "${it.name} sanitizer is unsupported on ${target.name}"
@@ -92,7 +93,7 @@ class KonanConfig(val project: Project, val configuration: CompilerConfiguration
                 configuration.report(CompilerMessageSeverity.STRONG_WARNING, "-Xdestroy-runtime-mode switch is deprecated and will be removed in a future release.")
             }
         }.let { DestroyRuntimeMode.ON_SHUTDOWN }
-    private val defaultGC get() = GC.PARALLEL_MARK_CONCURRENT_SWEEP
+    private val defaultGC get() = GC.CONCURRENT_MARK_AND_SWEEP
     val gc: GC get() = configuration.get(BinaryOptions.gc) ?: defaultGC
     val runtimeAssertsMode: RuntimeAssertsMode get() = configuration.get(BinaryOptions.runtimeAssertionsMode) ?: RuntimeAssertsMode.IGNORE
     val checkStateAtExternalCalls: Boolean get() = configuration.get(BinaryOptions.checkStateAtExternalCalls) ?: false
@@ -284,6 +285,9 @@ class KonanConfig(val project: Project, val configuration: CompilerConfiguration
     internal val bridgesPolicy: BridgesPolicy by lazy {
         if (genericSafeCasts) BridgesPolicy.BOX_UNBOX_CASTS else BridgesPolicy.BOX_UNBOX_ONLY
     }
+
+    val latin1Strings: Boolean
+        get() = configuration.get(BinaryOptions.latin1Strings) ?: false
 
     init {
         // NB: producing LIBRARY is enabled on any combination of hosts/targets
@@ -664,6 +668,33 @@ class KonanConfig(val project: Project, val configuration: CompilerConfiguration
             explicitMode != null -> explicitMode
             produce == CompilerOutputKind.DYNAMIC || produce == CompilerOutputKind.STATIC -> CInterfaceGenerationMode.V1
             else -> CInterfaceGenerationMode.NONE
+        }
+    }
+
+    internal val hotFunctions: Set<String> by lazy {
+        mutableSetOf<String>().apply {
+            configuration.get(KonanConfigKeys.LLVM_PROFDATA_PATH)?.let {
+                val totalFunctionsLine = Command(clang.llvmProfdata("show", it))
+                        .getOutputLines()
+                        .firstOrNull { it.startsWith("Total functions: ") }
+                if (totalFunctionsLine == null) {
+                    throw IllegalArgumentException("Cannot extract number of functions from provided LLVM profdata: $it")
+                }
+                val numTotalFunctions = totalFunctionsLine.substringAfter(':').trim().toInt()
+                val hotPercentage = configuration.get(KonanConfigKeys.HOT_FUNCTION_PERCENTAGE)!!.toDouble().div(100)
+                Command(clang.llvmProfdata("show", "--topn=${(numTotalFunctions * hotPercentage).toInt()}", it))
+                        .getOutputLines()
+                        .map {
+                            val nameEndIndex = it.lastIndexOf(", max count =")
+                            if (nameEndIndex == -1) {
+                                ""
+                            } else {
+                                it.substring(0, nameEndIndex).trim()
+                            }
+                        }
+                        .filter { it.isNotEmpty() }
+                        .let { addAll(it) }
+            }
         }
     }
 }

@@ -20,6 +20,14 @@
 #include <sys/prctl.h>
 #endif
 
+#ifndef KONAN_APPLE
+#define KONAN_APPLE (KONAN_MACOSX | KONAN_IOS | KONAN_TVOS | KONAN_WATCHOS)
+#endif
+
+#if KONAN_APPLE
+#include <mach/vm_statistics.h>
+#endif
+
 #include "CompilerConstants.hpp"
 #include "CustomAllocator.hpp"
 #include "CustomLogging.hpp"
@@ -48,7 +56,7 @@ bool SweepObject(uint8_t* object, FinalizerQueue& finalizerQueue, gc::GCHandle::
         return true;
     }
     auto* extraObject = mm::ExtraObjectData::Get(heapObject->object());
-    if (extraObject) {
+    if (extraObject && !gc::isCopied(heapObject->object())) {
         if (!extraObject->getFlag(mm::ExtraObjectData::FLAGS_IN_FINALIZER_QUEUE)) {
             CustomAllocDebug("SweepObject(%p): needs to be finalized, extraObject at %p", heapObject, extraObject);
             extraObject->setFlag(mm::ExtraObjectData::FLAGS_IN_FINALIZER_QUEUE);
@@ -80,6 +88,15 @@ bool SweepObject(uint8_t* object, FinalizerQueue& finalizerQueue, gc::GCHandle::
         }
         extraObject->UnlinkFromBaseObject();
         extraObject->setFlag(mm::ExtraObjectData::FLAGS_SWEEPABLE);
+    } else if (extraObject && gc::isCopied(heapObject->object())) {
+        extraObject->ClearRegularWeakReferenceImpl();
+        extraObject->UnlinkFromBaseObject();
+#ifdef KONAN_OBJC_INTEROP
+        if (extraObject->HasAssociatedObject()) {
+            extraObject->setAssociatedObject(nullptr);
+        }
+#endif
+        extraObject->setFlag(mm::ExtraObjectData::FLAGS_SWEEPABLE);
     }
     CustomAllocDebug("SweepObject(%p): can be reclaimed", heapObject);
     gcHandle.addSweptObject();
@@ -110,9 +127,16 @@ void* SafeAlloc(uint64_t size) noexcept {
     } else {
 #if KONAN_WINDOWS
         RuntimeFail("mmap is not available on mingw");
-#elif KONAN_LINUX || KONAN_OHOS
+#elif KONAN_LINUX
         memory = mmap(nullptr, size, PROT_WRITE | PROT_READ, MAP_ANONYMOUS | MAP_PRIVATE | MAP_NORESERVE | MAP_POPULATE, -1, 0);
+        error = memory == MAP_FAILED;
+#elif KONAN_OHOS
+        memory = mmap(nullptr, size, PROT_WRITE | PROT_READ, MAP_ANONYMOUS | MAP_PRIVATE | MAP_NORESERVE, -1, 0);
         prctl(0x53564d41, 0, memory, size, "kotlin_native_heap_");
+        error = memory == MAP_FAILED;
+#elif KONAN_APPLE
+        auto tag = 246;
+        memory = mmap(nullptr, size, PROT_WRITE | PROT_READ, MAP_ANONYMOUS | MAP_PRIVATE | MAP_NORESERVE, tag ? VM_MAKE_TAG(tag) : -1, 0);
         error = memory == MAP_FAILED;
 #else
         memory = mmap(nullptr, size, PROT_WRITE | PROT_READ, MAP_ANONYMOUS | MAP_PRIVATE | MAP_NORESERVE, -1, 0);
@@ -165,10 +189,24 @@ void ZeroAndReleasePages(void* address, size_t length) noexcept {
     if (page_begin >= page_end) {
         // No possible area to madvise.
     } else {
-        madvise(page_begin, page_end - page_begin, MADV_DONTNEED);
+#if KONAN_APPLE
+        // On Apple platform, MADV_DONTNEED releases pages lazily only when the system encounters the memory pressure.
+        int result = madvise(page_begin, page_end - page_begin, MADV_FREE_REUSABLE);
+#else
+        int result = madvise(page_begin, page_end - page_begin, MADV_DONTNEED);
+#endif
+        RuntimeAssert(result == 0, "Failed to madvise: %s", strerror(errno));
     }
 #endif
 }
 //#endif
+void Reuse(void* ptr, size_t size) noexcept {
+    allocatedBytesCounter.fetch_add(static_cast<size_t>(size), std::memory_order_relaxed);
+}
+
+void Recycle(void* ptr, size_t size) noexcept {
+    ZeroAndReleasePages(ptr, size);
+    allocatedBytesCounter.fetch_sub(static_cast<size_t>(size), std::memory_order_relaxed);
+}
 
 } // namespace kotlin::alloc

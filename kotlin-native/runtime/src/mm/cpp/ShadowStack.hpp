@@ -37,6 +37,7 @@ public:
         explicit Iterator(FrameOverlay* frame) noexcept : frame_(frame), object_(begin()), end_(end()) { Init(); }
 
         ObjHeader*& operator*() noexcept { return *object_; }
+        ObjHeader** getObjectPtr() noexcept { return object_;}
         Iterator& operator++() noexcept;
 
         bool operator==(const Iterator& rhs) const noexcept { return frame_ == rhs.frame_ && object_ == rhs.object_; }
@@ -68,6 +69,7 @@ public:
 
 private:
     FrameOverlay* currentFrame_ = nullptr;
+
 };
 
 } // namespace mm

@@ -62,6 +62,14 @@ public:
 
     ThreadSuspensionData& suspensionData() { return suspensionData_; }
 
+    uintptr_t getStackTop() noexcept { return stackTop; }
+
+    void setStackTop(uintptr_t top) noexcept { stackTop = top; }
+
+    uintptr_t getStackBottom() noexcept { return stackBottom; }
+
+    void setStackBottom(uintptr_t bottom) noexcept { stackBottom = bottom; }
+
     void Publish() noexcept {
         // TODO: These use separate locks, which is inefficient.
         globalsThreadQueue_.Publish();
@@ -76,6 +84,8 @@ public:
 
 private:
     const int threadId_;
+    uintptr_t stackTop = 0;
+    uintptr_t stackBottom = 0;
     GlobalsRegistry::ThreadQueue globalsThreadQueue_;
     ThreadLocalStorage tls_;
     SpecialRefRegistry::ThreadQueue specialRefRegistry_;

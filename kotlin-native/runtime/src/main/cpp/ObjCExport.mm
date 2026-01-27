@@ -116,29 +116,29 @@ extern "C" id Kotlin_ObjCExport_convertUnitToRetained(ObjHeader* unitInstance) {
   return objc_retain(instance);
 }
 
-extern "C" id Kotlin_ObjCExport_CreateRetainedNSStringFromKString(ObjHeader* str) {
-  KChar* utf16Chars = CharArrayAddressOfElementAt(str->array(), 0);
-  auto numBytes = str->array()->count_ * sizeof(KChar);
+static NSStringEncoding Kotlin_StringEncoding_ToNSStringEncoding(StringEncoding encoding) {
+    switch (encoding) {
+    case StringEncoding::kUTF16: return NSUTF16LittleEndianStringEncoding;
+    case StringEncoding::kLatin1: return NSISOLatin1StringEncoding;
+    }
+}
 
+extern "C" id Kotlin_ObjCExport_CreateRetainedNSStringFromKString(ObjHeader* str) {
+  auto header = StringHeader::of(str);
   if (str->permanent()) {
-    return [[NSString alloc] initWithBytesNoCopy:utf16Chars
-        length:numBytes
-        encoding:NSUTF16LittleEndianStringEncoding
+    return [[NSString alloc] initWithBytesNoCopy:header->data()
+        length:header->size()
+        encoding:Kotlin_StringEncoding_ToNSStringEncoding(header->encoding())
         freeWhenDone:NO];
   } else {
     // TODO: consider making NSString subclass to avoid copying here.
-    NSString* candidate = [[NSString alloc] initWithBytes:utf16Chars
-      length:numBytes
-      encoding:NSUTF16LittleEndianStringEncoding];
+    NSString* candidate = [[NSString alloc] initWithBytes:header->data()
+      length:header->size()
+      encoding:Kotlin_StringEncoding_ToNSStringEncoding(header->encoding())];
 
-    if (!isShareable(str)) {
-      SetAssociatedObject(str, candidate);
-    } else {
-      id old = AtomicCompareAndSwapAssociatedObject(str, nullptr, candidate);
-      if (old != nullptr) {
-        objc_release(candidate);
-        return objc_retain(old);
-      }
+    if (id old = AtomicCompareAndSwapAssociatedObject(str, nullptr, candidate)) {
+      objc_release(candidate);
+      return objc_retain(old);
     }
 
     return objc_retain(candidate);

@@ -107,6 +107,9 @@ void gc::barriers::enableBarriers(int64_t epoch) noexcept {
     markingEpoch.store(epoch, std::memory_order_relaxed);
     switchPhase(BarriersPhase::kDisabled, BarriersPhase::kMarkClosure);
     for (auto& mutator : mutators) {
+        if (mutator.threadId() == konan::currentThreadId()) {
+            continue;
+        }
         mutator.gc().impl().gc().barriers().startMarkingNewObjects(GCHandle::getByEpoch(epoch));
     }
 }
@@ -119,6 +122,9 @@ void gc::barriers::disableBarriers() noexcept {
     auto mutators = mm::ThreadRegistry::Instance().LockForIter();
     switchPhase(BarriersPhase::kWeakProcessing, BarriersPhase::kDisabled);
     for (auto& mutator : mutators) {
+        if (mutator.threadId() == konan::currentThreadId()) {
+            continue;
+        }
         mutator.gc().impl().gc().barriers().stopMarkingNewObjects();
     }
 }

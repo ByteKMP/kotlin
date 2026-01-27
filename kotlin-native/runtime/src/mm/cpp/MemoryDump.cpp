@@ -50,10 +50,19 @@ public:
         }
 
         RuntimeLogInfo({kTagMemDump}, "Dumping objects from the heap");
-        GlobalData::Instance().allocator().TraverseAllocatedObjects([&](auto obj) { DumpTransitively(obj); });
+        GlobalData::Instance().allocator().TraverseAllocatedObjects([&](auto obj) {
+            //内存整理copy后，Heap里面的老page还在，下次gc时page会完全释放
+            if (isNullOrMarker(obj) || gc::isCopied(obj)) {
+                return;
+            }
+            DumpTransitively(obj);
+        });
 
         RuntimeLogInfo({kTagMemDump}, "Dumping extra objects from the heap");
-        GlobalData::Instance().allocator().TraverseAllocatedExtraObjects([&](auto extraObj) { DumpTransitively(extraObj); });
+        //不dump extraObject, object已经可以排查内存泄漏了
+        //GlobalData::Instance().allocator().TraverseAllocatedExtraObjects([&](auto extraObj) {
+        //    DumpTransitively(extraObj);
+        //});
 
         RuntimeLogInfo({kTagMemDump}, "Dumping enqueued objects");
         DumpEnqueuedObjects();
@@ -117,7 +126,7 @@ private:
         DumpU8(TAG_THREAD_ROOT);
         DumpId(&thread);
         DumpU8(UInt8(value.source));
-        DumpId(value.object);
+        DumpId(*value.object);
     }
 
     void DumpObject(const TypeInfo* type, ObjHeader* obj) {
@@ -241,6 +250,9 @@ private:
     }
 
     void DumpTransitively(ObjHeader* obj) {
+        if (isNullOrMarker(obj)) {
+            return;
+        }
         if (dumpedObjs_.insert(obj).second) {
             DumpTransitively(obj->type_info());
 
@@ -285,7 +297,7 @@ private:
     }
 
     void DumpTransitively(ThreadData& thread, ThreadRootSet::Value& value) {
-        ObjHeader* obj = value.object;
+        ObjHeader* obj = *value.object;
         if (isNullOrMarker(obj)) {
             return;
         }

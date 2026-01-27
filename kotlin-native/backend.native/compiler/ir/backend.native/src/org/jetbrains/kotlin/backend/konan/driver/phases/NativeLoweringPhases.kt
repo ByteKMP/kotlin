@@ -6,6 +6,7 @@
 package org.jetbrains.kotlin.backend.konan.driver.phases
 
 import org.jetbrains.kotlin.backend.common.BodyLoweringPass
+import org.jetbrains.kotlin.backend.common.CodegenUtil
 import org.jetbrains.kotlin.backend.common.FileLoweringPass
 import org.jetbrains.kotlin.backend.common.lower.*
 import org.jetbrains.kotlin.backend.common.lower.coroutines.AddContinuationToNonLocalSuspendFunctionsLowering
@@ -20,6 +21,7 @@ import org.jetbrains.kotlin.backend.konan.*
 import org.jetbrains.kotlin.backend.konan.driver.PhaseEngine
 import org.jetbrains.kotlin.backend.konan.driver.utilities.getDefaultIrActions
 import org.jetbrains.kotlin.backend.konan.ir.FunctionsWithoutBoundCheckGenerator
+import org.jetbrains.kotlin.backend.konan.llvm.lineAndColumn
 import org.jetbrains.kotlin.backend.konan.lower.*
 import org.jetbrains.kotlin.backend.konan.lower.InitializersLowering
 import org.jetbrains.kotlin.backend.konan.optimizations.NativeForLoopsLowering
@@ -42,7 +44,13 @@ internal fun PhaseEngine<NativeGenerationState>.runLowerings(lowerings: Lowering
         for (file in module.files) {
             context.fileLowerState = FileLowerState()
             lowerings.fold(file) { loweredFile, lowering ->
-                runPhase(lowering, loweredFile)
+                try {
+                    runPhase(lowering, loweredFile)
+                } catch (e: Throwable) {
+                    CodegenUtil.reportBackendException(e, lowering.name, loweredFile.fileEntry.name){ offset ->
+                        loweredFile.fileEntry.takeIf { it.supportsDebugInfo }?.lineAndColumn(offset)
+                    }
+                }
             }
         }
     }

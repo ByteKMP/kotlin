@@ -48,12 +48,28 @@ public:
 
 #ifdef KONAN_OBJC_INTEROP
     std::atomic<void*>& AssociatedObject() noexcept { return associatedObject_; }
+
+    void setAssociatedObject(void* associatedObject) noexcept {
+        associatedObject_.store(associatedObject, std::memory_order_relaxed);
+    }
+
+    void* getAssociatedObject() noexcept {
+        if (HasAssociatedObject()) {
+            return associatedObject_.load(std::memory_order_relaxed);
+        }
+        return nullptr;
+    }
 #endif
     bool HasAssociatedObject() noexcept;
     void ReleaseAssociatedObject() noexcept;
 
     bool getFlag(Flags value) noexcept { return (flags_.load() & (1u << static_cast<uint32_t>(value))) != 0; }
     void setFlag(Flags value) noexcept { flags_.fetch_or(1u << static_cast<uint32_t>(value)); }
+    uint32_t getFlags() noexcept { return flags_.load(); }
+    void setFlags(uint32_t value) noexcept { flags_.fetch_or(value); }
+
+    uint32_t getHashCode() noexcept { return hashcode.load(); }
+    void setHashCode(uint32_t value) noexcept { hashcode.fetch_or(value); }
 
     bool HasRegularWeakReferenceImpl() noexcept { return hasPointerBits(weakReferenceOrBaseObject_.load(), WEAK_REF_TAG); }
     void ClearRegularWeakReferenceImpl() noexcept; // TODO: Only exists for the sake of GetBaseObject. Refactor to remove the need for it.
@@ -91,6 +107,7 @@ private:
     const TypeInfo* typeInfo_;
 
     std::atomic<uint32_t> flags_ = 0;
+    std::atomic<uint32_t> hashcode = 0;
 
 #ifdef KONAN_OBJC_INTEROP
     std::atomic<void*> associatedObject_ = nullptr;

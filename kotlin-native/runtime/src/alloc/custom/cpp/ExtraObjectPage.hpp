@@ -36,6 +36,10 @@ public:
 
     void Destroy() noexcept;
 
+    void ReusePages(uint32_t blockSize) noexcept;
+
+    void RecyclePages() noexcept;
+
     // Tries to allocate in current page, returns null if no free block in page
     uint8_t* TryAllocate() noexcept;
 

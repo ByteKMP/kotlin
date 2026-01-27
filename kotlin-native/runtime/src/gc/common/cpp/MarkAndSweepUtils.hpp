@@ -113,18 +113,47 @@ void Mark(GCHandle::GCMarkScope& markHandle, typename Traits::MarkQueue& markQue
 template <typename Traits>
 void collectRootSetForThread(GCHandle gcHandle, typename Traits::MarkQueue& markQueue, mm::ThreadData& thread) {
     auto handle = gcHandle.collectThreadRoots(thread);
+    uintptr_t fpStart = 0;
+    uintptr_t fpEnd = 0;
+    uintptr_t fp = 0;
     // TODO: Remove useless mm::ThreadRootSet abstraction.
     for (auto value : mm::ThreadRootSet(thread)) {
-        if (internal::collectRoot<Traits>(markQueue, value.object)) {
+        if (internal::collectRoot<Traits>(markQueue, *value.object)) {
             switch (value.source) {
                 case mm::ThreadRootSet::Source::kStack:
                     handle.addStackRoot();
+                    fp = reinterpret_cast<uintptr_t>(value.object);
+                    if (fpStart == 0 || fp < fpStart) {
+                        fpStart = fp;
+                    }
+                    if (fpEnd == 0 || fp > fpEnd) {
+                        fpEnd = fp;
+                    }
                     break;
                 case mm::ThreadRootSet::Source::kTLS:
                     handle.addThreadLocalRoot();
                     break;
             }
         }
+    }
+
+    //native线程未执行safepoint, 这里通过shadowstack收集stack object
+    if (mm::GlobalData::Instance().gc().isConservativeCompactOn() && fpStart > 0 && fpEnd > 0) {
+        std::lock_guard<std::mutex> lock(mm::GlobalData::Instance().mutexStackObjectRegistry);
+        //按页面地址对齐，1个page以上
+        fpStart = (fpStart & (-4096));
+        if (fpStart > 4096) {
+            fpStart -= 4096;
+        }
+
+        fpEnd += 1024;
+        fpEnd = (fpEnd & (-4096));
+        fpEnd += 4096;
+        //取栈底
+        if (thread.getStackBottom() > fpEnd) {
+            fpEnd = thread.getStackBottom();
+        }
+        mm::GlobalData::Instance().getStackObjectRegistry().addStackRange(fpStart, fpEnd);
     }
 }
 
@@ -162,6 +191,7 @@ void collectRootSet(GCHandle handle, typename Traits::MarkQueue& markQueue, F&& 
 template <typename Traits>
 void processWeaks(GCHandle gcHandle, mm::SpecialRefRegistry& registry) noexcept {
     auto handle = gcHandle.processWeaks();
+    bool isConservativeCompact = mm::GlobalData::Instance().gc().isConservativeCompactOn();
     for (auto objRef : registry.lockForIter()) {
         auto* obj = objRef.load(std::memory_order_relaxed);
         if (!obj) {
@@ -169,6 +199,12 @@ void processWeaks(GCHandle gcHandle, mm::SpecialRefRegistry& registry) noexcept 
             handle.addUndisposed();
             continue;
         }
+
+        if (isConservativeCompact && obj->heap() && gc::isCopied(obj)) {
+            obj = gc::copyObj(obj);
+            objRef.store(obj, std::memory_order_relaxed);
+        }
+
         if (obj->permanent() || Traits::IsMarked(obj)) {
             // TODO: Let's not put permanent objects in here at all?
             // Object is alive. Nothing to do.

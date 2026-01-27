@@ -291,6 +291,8 @@ class MacOSBasedLinker(targetProperties: AppleConfigurables)
                 null -> {}
                 SanitizerKind.ADDRESS -> +provideCompilerRtLibrary("asan", isDynamic=true)!!
                 SanitizerKind.THREAD -> +provideCompilerRtLibrary("tsan", isDynamic=true)!!
+                SanitizerKind.HWADDRESS -> +provideCompilerRtLibrary("hwasan", isDynamic=true)!!
+
             }
         }
 
@@ -442,6 +444,11 @@ class GccBasedLinker(targetProperties: GccConfigurables)
                     +provideCompilerRtLibrary("tsan")!!
                     +provideCompilerRtLibrary("tsan_cxx")!!
                 }
+                SanitizerKind.HWADDRESS -> {
+                    +"-lrt"
+                    +provideCompilerRtLibrary("hwasan")!!
+                    +provideCompilerRtLibrary("hwasan_cxx")!!
+                }
             }
         })
     }
@@ -464,10 +471,16 @@ class OhosBasedLinker(targetProperties: OhOsConfigurables)
         }
         val targetSuffix = when (target) {
             KonanTarget.LINUX_X64 -> "x86_64"
+            KonanTarget.OHOS_ARM64 -> ""
             else -> error("$target is not supported.")
         }
-        val dir = File("$absoluteLlvmHome/lib/clang/").listFiles.firstOrNull()?.absolutePath
-        return if (dir != null) "$dir/lib/linux/libclang_rt.$libraryName-$targetSuffix.a" else null
+        val dir = File("$absoluteTargetLlvmHome/lib/clang/").listFiles.firstOrNull()?.absolutePath
+        return if (dir != null) {
+            when (target) {
+                KonanTarget.OHOS_ARM64 -> "$dir/lib/aarch64-linux-ohos/libclang_rt.$libraryName.a"
+                else -> "$dir/lib/linux/libclang_rt.$libraryName-$targetSuffix.a"
+            }
+        } else null
     }
 
     override fun filterStaticLibraries(binaries: List<String>) = binaries.filter { it.isUnixStaticLib }
@@ -513,7 +526,7 @@ class OhosBasedLinker(targetProperties: OhOsConfigurables)
 //            +"$crtPrefix/crti.o"
 //            +if (dynamic) "$libGcc/crtbeginS.o" else "$libGcc/crtbegin.o"
 //            +"-L$libGcc"
-            +"-L${absoluteTargetToolchain}/lib/clang/12.0.1/lib/aarch64-linux-ohos"
+            +"-L${absoluteTargetToolchain}/lib/clang/15.0.4/lib/aarch64-linux-ohos"
             +"-L${absoluteTargetToolchain}/lib/aarch64-linux-ohos"
             +"-L${absoluteTargetToolchain}/lib/aarch64-linux-ohos/c++"
             +"--hash-style=gnu"
@@ -531,7 +544,7 @@ class OhosBasedLinker(targetProperties: OhOsConfigurables)
 //            +linkerGccFlags
 //            +if (dynamic) "$libGcc/crtendS.o" else "$libGcc/crtend.o"
 //            +"$crtPrefix/crtn.o"
-            +"${absoluteTargetToolchain}/lib/clang/12.0.1/lib/aarch64-linux-ohos/clang_rt.crtend.o"
+            +"${absoluteTargetToolchain}/lib/clang/15.0.4/lib/aarch64-linux-ohos/clang_rt.crtend.o"
             when (sanitizer) {
                 null -> {}
                 SanitizerKind.ADDRESS -> {
@@ -543,6 +556,11 @@ class OhosBasedLinker(targetProperties: OhOsConfigurables)
                     +"-lrt"
                     +provideCompilerRtLibrary("tsan")!!
                     +provideCompilerRtLibrary("tsan_cxx")!!
+                }
+                SanitizerKind.HWADDRESS -> {
+                    +"-lrt"
+                    +provideCompilerRtLibrary("hwasan")!!
+                    +provideCompilerRtLibrary("hwasan_cxx")!!
                 }
             }
         })

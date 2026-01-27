@@ -262,12 +262,17 @@ sealed class ClangArgs(
     private val targetArCmd
             = listOf("${absoluteLlvmHome}/bin/llvm-ar")
 
+    // FIXME: use absoluteLlvmHome instead in the future.
+    private val llvmProfdataCmd
+            = listOf("${absoluteTargetToolchain}/bin/llvm-profdata")
 
     fun clangC(vararg userArgs: String) = targetClangCmd + userArgs.asList()
 
     fun clangCXX(vararg userArgs: String) = targetClangXXCmd + userArgs.asList()
 
     fun llvmAr(vararg userArgs: String) = targetArCmd + userArgs.asList()
+
+    fun llvmProfdata(vararg userArgs: String) = llvmProfdataCmd + userArgs.asList()
 
     /**
      * Should be used when compiling library for JNI.

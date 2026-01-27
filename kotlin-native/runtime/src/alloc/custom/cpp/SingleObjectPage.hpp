@@ -27,6 +27,10 @@ public:
 
     void Destroy() noexcept;
 
+    void ReusePages(uint32_t blockSize) noexcept;
+
+    void RecyclePages() noexcept;
+
     uint8_t* Data() noexcept;
 
     uint8_t* TryAllocate() noexcept;

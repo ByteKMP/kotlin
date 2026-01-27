@@ -21,9 +21,11 @@ mm::ThreadRootSet::Iterator::Iterator(end_t, ThreadRootSet& owner) noexcept : ow
 mm::ThreadRootSet::Value mm::ThreadRootSet::Iterator::operator*() noexcept {
     switch (phase_) {
         case Phase::kStack:
-            return {*stackIterator_, Source::kStack};
+            copyObjIncludePtr(stackIterator_.getObjectPtr(), gc::kGcRootStackType);
+            return {stackIterator_.getObjectPtr(), Source::kStack};
         case Phase::kTLS:
-            return {**tlsIterator_, Source::kTLS};
+            copyObjIncludePtr(tlsIterator_.getObjectPtr(), gc::kGcRootTlsType);
+            return {tlsIterator_.getObjectPtr(), Source::kTLS};
         case Phase::kDone:
             RuntimeFail("Cannot dereference");
     }
@@ -87,11 +89,17 @@ mm::GlobalRootSet::Iterator::Iterator(end_t, GlobalRootSet& owner) noexcept : ow
 mm::GlobalRootSet::Value mm::GlobalRootSet::Iterator::operator*() noexcept {
     switch (phase_) {
         case Phase::kGlobals:
+            copyObjIncludePtr(*globalsIterator_, gc::kGcRootGlobalType);
             return {**globalsIterator_, Source::kGlobal};
-        case Phase::kStableRefs:
-            return {*specialRefsIterator_, Source::kStableRef};
         case Phase::kDone:
             RuntimeFail("Cannot dereference");
+        case Phase::kStableRefs:
+            ObjHeader *newObj = nullptr;
+            copyObj(*specialRefsIterator_, &newObj, gc::kGcRootStableType);
+            if (newObj != nullptr) {
+                specialRefsIterator_.setNewObj(newObj);
+            }
+            return {*specialRefsIterator_, Source::kStableRef};
     }
 }
 

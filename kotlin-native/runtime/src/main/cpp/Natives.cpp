@@ -36,7 +36,7 @@ using namespace kotlin;
 
 extern "C" {
 
-KInt Kotlin_Any_hashCode(KConstRef thiz) {
+KInt Kotlin_Any_hashCode(ObjHeader* thiz) {
   // NOTE: `Any?.identityHashCode()` is used in Blackhole implementations of both kotlinx-benchmark and
   //        K/N's own benchmarks. These usages rely on this being an intrinsic property of the object.
   //        So, calling `obj.identityHashCode()` should be seen by the optimizer as reading the entire
@@ -44,7 +44,8 @@ KInt Kotlin_Any_hashCode(KConstRef thiz) {
   //        it should be very cheap to call in order not to pollute the time measurements.
   // Here we will use different mechanism for stable hashcode, using meta-objects
   // if moving collector will be used.
-  return reinterpret_cast<uintptr_t>(thiz);
+  //return reinterpret_cast<uintptr_t>(thiz);
+  return getHashCode(thiz);
 }
 
 NO_INLINE OBJ_GETTER0(Kotlin_getCurrentStackTrace) {

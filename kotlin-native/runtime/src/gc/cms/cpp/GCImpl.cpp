@@ -15,7 +15,8 @@
 
 using namespace kotlin;
 
-gc::GC::ThreadData::ThreadData(GC& gc, mm::ThreadData& threadData) noexcept : impl_(std::make_unique<Impl>(gc, threadData)) {}
+gc::GC::ThreadData::ThreadData(GC& gc, mm::ThreadData& threadData) noexcept : impl_(std::make_unique<Impl>(gc, threadData)), isMarking_(
+        false) {}
 
 gc::GC::ThreadData::~ThreadData() = default;
 
@@ -68,6 +69,9 @@ ALWAYS_INLINE void gc::GC::processArrayInMark(void* state, ArrayHeader* array) n
 }
 
 int64_t gc::GC::Schedule() noexcept {
+    if (!impl_) {
+        return 0;
+    }
     return impl_->gc().state().schedule();
 }
 
@@ -97,6 +101,30 @@ ALWAYS_INLINE OBJ_GETTER(gc::weakRefReadBarrier, std_support::atomic_ref<ObjHead
 
 bool gc::isMarked(ObjHeader* object) noexcept {
     return alloc::objectDataForObject(object).marked();
+}
+
+void gc::trySetCopyObj(ObjHeader* object, ObjHeader* copyObject) noexcept {
+    alloc::objectDataForObject(object).trySetCopyObj(copyObject);
+}
+
+void gc::trySetGcRoot(ObjHeader* object) noexcept {
+    alloc::objectDataForObject(object).trySetGcRoot(object);
+}
+
+bool gc::isGcRoot(ObjHeader* object) noexcept {
+    return alloc::objectDataForObject(object).isGcRoot();
+}
+
+bool gc::isCopying(ObjHeader* object) noexcept {
+    return alloc::objectDataForObject(object).isCopying();
+}
+
+bool gc::isCopied(ObjHeader* object) noexcept {
+    return alloc::objectDataForObject(object).isCopied();
+}
+
+ObjHeader* gc::copyObj(ObjHeader* object) noexcept {
+    return alloc::objectDataForObject(object).copyObj();
 }
 
 ALWAYS_INLINE bool gc::tryResetMark(GC::ObjectData& objectData) noexcept {

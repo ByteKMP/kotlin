@@ -28,6 +28,16 @@ mm::ThreadRegistry::Node* mm::ThreadRegistry::RegisterCurrentThread() noexcept {
     return threadDataNode;
 }
 
+mm::ThreadRegistry::Node* mm::ThreadRegistry::RegisterGCThread() noexcept {
+    auto lock = list_.LockForIter();
+    auto* threadDataNode = list_.Emplace(konan::currentThreadId());
+    AssertThreadState(threadDataNode->Get(), ThreadState::kNative);
+    Node*& currentDataNode = currentThreadDataNode_;
+    RuntimeAssert(!IsCurrentThreadRegistered(), "This thread already had some data assigned to it.");
+    currentDataNode = threadDataNode;
+    return threadDataNode;
+}
+
 void mm::ThreadRegistry::Unregister(Node* threadDataNode) noexcept {
     AssertThreadState(threadDataNode->Get(), ThreadState::kNative);
     list_.Erase(threadDataNode);

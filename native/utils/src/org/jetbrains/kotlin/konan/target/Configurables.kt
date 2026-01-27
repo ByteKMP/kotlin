@@ -58,6 +58,7 @@ interface Configurables : TargetableExternalStorage, RelocationModeFlags {
                 ?: error("quadruple for $target is not set.")
 
     val llvmHome get() = hostString("llvmHome")
+    val targetLlvmHome get() = targetString("llvmHome")
     val llvmVersion get() = hostString("llvmVersion")
     val libffiDir get() = hostString("libffiDir")
 
@@ -78,7 +79,7 @@ interface Configurables : TargetableExternalStorage, RelocationModeFlags {
     val absoluteTargetSysRoot get() = absolute(targetSysRoot)
     val absoluteTargetToolchain get() = absolute(targetToolchain)
     val absoluteLlvmHome get() = absolute(llvmHome)
-
+    val absoluteTargetLlvmHome get() = absolute(targetLlvmHome)
     val targetCpu get() = targetString("targetCpu")
     val targetCpuFeatures get() = targetString("targetCpuFeatures")
     val llvmInlineThreshold get() = targetString("llvmInlineThreshold")

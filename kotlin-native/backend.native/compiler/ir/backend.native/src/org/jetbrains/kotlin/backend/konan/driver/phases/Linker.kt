@@ -71,6 +71,15 @@ internal val CopyDynamicLibrariesPhase = createSimpleNamedCompilerPhase<PhaseCon
                         val to = outputDir.child(from.name)
                         from.copyTo(to)
                     }
+            input.dependenciesTrackingResult.allNativeDependencies
+                    .map { it.includedPaths }
+                    .flatten()
+                    .filter { it.endsWith(".${context.config.target.family.dynamicSuffix}") }
+                    .forEach {
+                        val from = org.jetbrains.kotlin.konan.file.File(it)
+                        val to = outputDir.child(from.name)
+                        from.copyTo(to)
+                    }
         }
         else -> {}
     }

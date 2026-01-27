@@ -97,6 +97,30 @@ bool gc::isMarked(ObjHeader* object) noexcept {
     return alloc::objectDataForObject(object).marked();
 }
 
+void gc::trySetCopyObj(ObjHeader* object, ObjHeader* copyObject) noexcept {
+
+}
+
+void gc::trySetGcRoot(ObjHeader* object) noexcept {
+
+}
+
+bool gc::isGcRoot(ObjHeader* object) noexcept {
+    return false;
+}
+
+bool gc::isCopying(ObjHeader* object) noexcept {
+    return false;
+}
+
+bool gc::isCopied(ObjHeader* object) noexcept {
+    return false;
+}
+
+ObjHeader* gc::copyObj(ObjHeader* object) noexcept {
+    return object;
+}
+
 ALWAYS_INLINE bool gc::tryResetMark(GC::ObjectData& objectData) noexcept {
     return objectData.tryResetMark();
 }

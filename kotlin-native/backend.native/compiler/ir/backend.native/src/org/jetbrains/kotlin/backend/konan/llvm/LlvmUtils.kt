@@ -386,3 +386,8 @@ fun LLVMModuleRef.getName(): String = memScoped {
     val sizeVar = alloc<size_tVar>()
     LLVMGetModuleIdentifier(this@getName, sizeVar.ptr)!!.toKStringFromUtf8()
 }
+
+fun LLVMModuleRef.getSourceFilename(): String = memScoped {
+    val sizeVar = alloc<size_tVar>()
+    LLVMGetSourceFileName(this@getSourceFilename, sizeVar.ptr)!!.toKStringFromUtf8()
+}

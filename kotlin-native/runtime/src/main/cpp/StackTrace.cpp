@@ -32,8 +32,16 @@
 #include "Types.h"
 
 #include "utf8.h"
-//用作so首地址缓存，鸿蒙会用到
-HashTable* table = nullptr;
+
+#if(defined(KONAN_OHOS))
+#include <map>
+#include <string>
+#include <cstdint>
+#include <inttypes.h>
+using StringIntMap = std::map<std::string, uint64_t>;
+
+#endif
+
 
 using namespace kotlin;
 
@@ -55,13 +63,46 @@ struct Backtrace {
     std_support::span<void*> buffer;
 };
 
+struct Backtrace_dynamic {
+    Backtrace_dynamic(size_t skip): currentSize(0), skipCount(skip) {}
+
+    void setNextElement(_Unwind_Ptr element) {
+        RuntimeAssert(currentSize < maxSize, "Buffer overflow");
+        buffer.push_back(reinterpret_cast<void*>(element));
+    }
+
+    bool full() const {
+        if (currentSize >= maxSize) {
+            return true;
+        }
+        return false;
+    }
+
+    size_t currentSize;
+    size_t skipCount;
+    size_t maxSize = kDynamicCapacity;
+    std::vector<void*> buffer;
+};
+
 _Unwind_Ptr getUnwindPtr(_Unwind_Context* context) {
     return _Unwind_GetIP(context);
 }
 
-_Unwind_Reason_Code depthCountCallback(struct _Unwind_Context* context, void* arg) {
-    size_t* result = reinterpret_cast<size_t*>(arg);
-    (*result)++;
+_Unwind_Reason_Code unwindCallback_dynamic(struct _Unwind_Context* context, void* arg) {
+    Backtrace_dynamic* backtrace = reinterpret_cast<Backtrace_dynamic*>(arg);
+    if (backtrace->skipCount > 0) {
+        backtrace->skipCount--;
+        return _URC_NO_REASON;
+    }
+
+    // If the buffer is full, skip the remaining frames.
+    if (backtrace->full()) {
+        return _URC_NO_REASON;
+    }
+
+    _Unwind_Ptr address = getUnwindPtr(context);
+    backtrace->setNextElement(address);
+
     return _URC_NO_REASON;
 }
 
@@ -133,16 +174,12 @@ NO_INLINE std::vector<void*> kotlin::internal::GetCurrentStackTrace(size_t skipF
 
     std::vector<void*> result;
 #if USE_GCC_UNWIND
-    size_t depth = 0;
-    _Unwind_Backtrace(depthCountCallback, static_cast<void*>(&depth));
-    if (depth <= kSkipFrames) return {};
-    result.resize(depth - kSkipFrames);
 
-    Backtrace traceHolder(kSkipFrames, std_support::span<void*>(result.data(), result.size()));
-    _Unwind_Backtrace(unwindCallback, static_cast<void*>(&traceHolder));
+    Backtrace_dynamic traceHolder(kSkipFrames);
+    _Unwind_Backtrace(unwindCallback_dynamic, static_cast<void*>(&traceHolder));
     RuntimeAssert(result.size() == traceHolder.currentSize, "Expected and collected sizes of the stacktrace differ");
 
-    return result;
+    return traceHolder.buffer;
 #elif USE_WINAPI_UNWIND
     size_t depth = winAPIUnwind(kSkipFrames, std_support::span<void*>());
     if (depth <= 0) return {};
@@ -200,8 +237,8 @@ NO_INLINE size_t kotlin::internal::GetCurrentStackTrace(size_t skipFrames, std_s
 
 //鸿蒙的打印堆栈逻辑
 #if(defined(KONAN_OHOS))
-__attribute__((format(printf, 6, 7)))
-static size_t snprintf_with_addr(char* buf, size_t size, size_t frame, const void* addr, bool is_inline, const char *format, ...) {
+__attribute__((format(printf, 7, 8)))
+static size_t snprintf_with_addr(StringIntMap& soAddrCache, char* buf, size_t size, size_t frame, const void* addr, bool is_inline, const char *format, ...) {
     std_support::span<char> buffer{buf, size};
     const char* image = "???";
     const char* so_path = "???";
@@ -222,21 +259,23 @@ static size_t snprintf_with_addr(char* buf, size_t size, size_t frame, const voi
     }
 #endif
 
-    unsigned long long so_first_addr_in_memory = -1;
-    if (ht_exists(table, image) == 1) {
-        so_first_addr_in_memory = ht_get(table, image);
+    uint64_t so_first_addr_in_memory = 0;
+
+    if (auto it = soAddrCache.find(image); it !=soAddrCache.end()) {
+        //find cache
+        so_first_addr_in_memory = it->second;
     } else {
         char *path = get_maps_path();
         so_first_addr_in_memory = get_pc_backtrace_to_tombstone(path, image);
-        ht_set(table, image, so_first_addr_in_memory);
+        soAddrCache[image] = so_first_addr_in_memory;
     }
-    unsigned long long addressValue = (unsigned long long)addr;
-    if ( so_first_addr_in_memory != (unsigned long long ) -1 && addressValue >= so_first_addr_in_memory) {
+    uintptr_t ptrValue = reinterpret_cast<uintptr_t>(addr);
+    uint64_t addressValue = static_cast<uint64_t>(ptrValue);
+    if ( so_first_addr_in_memory != 0  && addressValue >= so_first_addr_in_memory) {
         addressValue = addressValue - so_first_addr_in_memory;
     }
-    addr = (const void*)addressValue;
     char str[17]; // 用于存储转换后的字符串，需要 16 个字符加上字符串结束符 '\0'
-    snprintf(str, sizeof(str),"%016llx", addressValue);
+    snprintf(str, sizeof(str),"%016" PRIx64, addressValue);
     buffer = FormatToSpan(buffer, "%zu pc %s %-35s", (unsigned long)frame, str, so_path);
     if (is_inline) {
         buffer = FormatToSpan(buffer, "[inlined] ");
@@ -317,14 +356,67 @@ KNativePtr adjustAddressForSourceInfo(KNativePtr address) {
 KNativePtr adjustAddressForSourceInfo(KNativePtr address) { return address; }
 #endif
 
+#if(defined(KONAN_OHOS))
 std::vector<std::string> kotlin::GetStackTraceStrings(std_support::span<void* const> stackTrace) noexcept {
     size_t size = stackTrace.size();
     std::vector<std::string> strings;
     strings.reserve(size);
-//缓存只针对鸿蒙生效
-#if(defined(KONAN_OHOS))
-    table = create_table();
-#endif
+    // used for so first addr cache
+    StringIntMap soAddrCache;
+    if (size > 0) {
+        SourceInfo buffer[10]; // outside of the loop to avoid calling constructors and destructors each time
+        for (size_t index = 0; index < size; ++index) {
+            KNativePtr address = stackTrace[index];
+            if (!address || reinterpret_cast<uintptr_t>(address) == 1) continue;
+            address = adjustAddressForSourceInfo(address);
+            int frames_or_overflow = getSourceInfo(address, buffer, std::size(buffer));
+            int frames = std::min<int>(frames_or_overflow, std::size(buffer));
+            bool isSomethingPrinted = false;
+            bool isSomethingHidden = false;
+            char line[1024];
+            for (int frame = 0; frame < frames; frame++) {
+                auto &sourceInfo = buffer[frame];
+                if (sourceInfo.nodebug) {
+                    isSomethingHidden = true;
+                } else if (!sourceInfo.getFileName().empty()) {
+                    bool is_last = frame == frames - 1;
+                    if (is_last && frames_or_overflow != frames) {
+                        snprintf_with_addr(soAddrCache, line, sizeof(line) - 1, strings.size(), address, false, "[some inlined frames skipped]");
+                        strings.push_back(line);
+                    }
+                    if (sourceInfo.lineNumber != -1) {
+                        if (sourceInfo.column != -1) {
+                            snprintf_with_addr(
+                                    soAddrCache, line, sizeof(line) - 1, strings.size(), address, !is_last, "(%s:%d:%d)",
+                                    sourceInfo.getFileName().c_str(), sourceInfo.lineNumber, sourceInfo.column);
+                        } else {
+                            snprintf_with_addr(
+                                    soAddrCache, line, sizeof(line) - 1, strings.size(), address, !is_last, "(%s:%d)",
+                                    sourceInfo.getFileName().c_str(), sourceInfo.lineNumber);
+                        }
+                    } else {
+                        snprintf_with_addr(
+                                soAddrCache, line, sizeof(line) - 1, strings.size(), address, !is_last, "(%s:<unknown>)",
+                                sourceInfo.getFileName().c_str());
+                    }
+                    isSomethingPrinted = true;
+                    strings.push_back(line);
+                }
+            }
+            if (!isSomethingPrinted && !isSomethingHidden) {
+                snprintf_with_addr(soAddrCache, line, sizeof(line) - 1,  strings.size(), address, false, "%s", "");
+                strings.push_back(line);
+            }
+        }
+    }
+    return strings;
+}
+#else
+std::vector<std::string> kotlin::GetStackTraceStrings(std_support::span<void* const> stackTrace) noexcept {
+
+    size_t size = stackTrace.size();
+    std::vector<std::string> strings;
+    strings.reserve(size);
     if (size > 0) {
         SourceInfo buffer[10]; // outside of the loop to avoid calling constructors and destructors each time
         for (size_t index = 0; index < size; ++index) {
@@ -357,8 +449,7 @@ std::vector<std::string> kotlin::GetStackTraceStrings(std_support::span<void* co
                                     sourceInfo.getFileName().c_str(), sourceInfo.lineNumber);
                         }
                     } else {
-                        snprintf_with_addr(
-                                line, sizeof(line) - 1, strings.size(), address, !is_last, "(%s:<unknown>)",
+                        snprintf_with_addr(line, sizeof(line) - 1, strings.size(), address, !is_last, "(%s:<unknown>)",
                                 sourceInfo.getFileName().c_str());
                     }
                     isSomethingPrinted = true;
@@ -371,12 +462,10 @@ std::vector<std::string> kotlin::GetStackTraceStrings(std_support::span<void* co
             }
         }
     }
-    if(table!= nullptr){
-        ht_delete_table(table);
-        table = nullptr;
-    }
     return strings;
 }
+#endif
+
 
 void kotlin::DisallowSourceInfo() {
     disallowSourceInfo = true;

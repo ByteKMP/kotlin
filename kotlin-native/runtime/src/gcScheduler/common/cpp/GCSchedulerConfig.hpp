@@ -20,6 +20,12 @@ struct GCSchedulerConfig {
     };
 
     std::atomic<bool> autoTune = true;
+    //use idle gc && memory compact
+    std::atomic<bool> smartGC = true;
+    //memory compact size
+    std::atomic<size_t> compactSize = 400 * 1024 * 1024;
+    //memory compact ratio
+    std::atomic<float> compactRatio = 0.3;
     // The target interval between collections when Kotlin code is idle. GC will be triggered
     // by timer no sooner than this value and no later than twice this value since the previous collection.
     std::atomic<int64_t> regularGcIntervalMicroseconds = 10 * 1000 * 1000;
@@ -27,17 +33,24 @@ struct GCSchedulerConfig {
     // become bigger than this value, and `mutatorAssists` are enabled the GC will
     // stop the world and wait until current epoch finishes.
     // Adapts after each GC epoch when `autoTune = true`.
-    std::atomic<int64_t> targetHeapBytes = 20 * 1024 * 1024;
+    std::atomic<int64_t> targetHeapBytes = 30 * 1024 * 1024;
     // The rate at which `targetHeapBytes` changes when `autoTune = true`. Concretely: if after the collection
     // `N` object bytes remain in the heap, the next `targetHeapBytes` will be `N / targetHeapUtilization` capped
     // between `minHeapBytes` and `maxHeapBytes`.
     std::atomic<double> targetHeapUtilization = 0.5;
+    // The rate at which `targetHeapBytes` changes when `autoTune = true`. Concretely:
+    // if before the collection `M` object bytes alive in the heap, after the collection 'N' obj bytes remained,
+    // if `N/M` is less than targetHeapShrinkUtilization, then the next `targetHeapBytes` will be decreased
+    std::atomic<double> targetHeapAliveRateForShrink = 0;
+    // If shrink is specified by the parameter above, then the next `targetHeapBytes` will be `lastTargetHeapSize * targetHeapShrinkUtilization`
+    // capped between `minHeapBytes` and `maxHeapBytes`.
+    std::atomic<double> targetHeapShrinkUtilization = 0.9;
     // The minimum value of `targetHeapBytes` for `autoTune = true`
-    std::atomic<int64_t> minHeapBytes = 20 * 1024 * 1024; // In `custom` allocator pages are 256KiB. 5MiB here is 20 pages.
+    std::atomic<int64_t> minHeapBytes = 30 * 1024 * 1024; // In `custom` allocator pages are 256KiB. 5MiB here is 20 pages.
     // The maximum value of `targetHeapBytes` for `autoTune = true`
     std::atomic<int64_t> maxHeapBytes = std::numeric_limits<int64_t>::max();
     // GC will be triggered when object bytes reach `heapTriggerCoefficient * targetHeapBytes`.
-    std::atomic<double> heapTriggerCoefficient = 0.9;
+    std::atomic<double> heapTriggerCoefficient = 0.95;
     // See `mutatorAssists()`.
     std::atomic<std::underlying_type_t<MutatorAssists>> mutatorAssistsImpl =
             static_cast<std::underlying_type_t<MutatorAssists>>(MutatorAssists::kDefault);

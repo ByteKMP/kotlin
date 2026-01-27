@@ -20,6 +20,31 @@ class GC::ObjectData {
 public:
     bool tryMark() noexcept { return trySetNext(reinterpret_cast<ObjectData*>(kNoQueueMark)); }
 
+    bool trySetCopyObj(ObjHeader * objHeader) noexcept {
+        if (objHeader == nullptr) {
+            next_.store(nullptr, std::memory_order_relaxed);
+            return false;
+        }
+        if ((size_t)objHeader != kObjectCopy) {
+            setNext(reinterpret_cast<ObjectData *>((size_t)objHeader + kObjectCopy));
+        } else {
+            setNext(reinterpret_cast<ObjectData *>(kObjectCopy));
+        }
+        return true;
+    }
+
+    bool trySetGcRoot(ObjHeader * objHeader) noexcept {
+        if (objHeader == nullptr) {
+            next_.store(nullptr, std::memory_order_relaxed);
+            return false;
+        }
+
+        setNext(reinterpret_cast<ObjectData *>(kObjectGCRoot));
+        return true;
+    }
+
+    ObjHeader* copyObj() noexcept { return reinterpret_cast<ObjHeader*>(((size_t)next()) - kObjectCopy); }
+
     void markUncontended() noexcept {
         RuntimeAssert(!marked(), "Must not be marked previously");
         auto nextVal = reinterpret_cast<ObjectData*>(kNoQueueMark);
@@ -27,10 +52,21 @@ public:
         RuntimeAssert(next() == nextVal, "Non-atomic marking must not be contended");
     }
 
-    bool marked() const noexcept { return next() != nullptr; }
+    bool marked() const noexcept { return next() != nullptr && !isCopying() && !isCopied(); }
+
+    bool isCopying() const noexcept { return next() == reinterpret_cast<ObjectData*>(kObjectCopy); }
+
+    bool isCopied() const noexcept { return next() != nullptr && !isCopying() && (((size_t)next()) & kObjectCopy) != 0; }
+
+    bool isGcRoot() const noexcept { return next() != nullptr &&  (((size_t)next()) & kObjectGCRoot) != 0; }
 
     bool tryResetMark() noexcept {
-        if (next() == nullptr) return false;
+        if (next() == nullptr) {
+            return false;
+        } else if (isCopied()) {
+            next_.store(nullptr, std::memory_order_relaxed);
+            return false;
+        }
         next_.store(nullptr, std::memory_order_relaxed);
         return true;
     }
@@ -41,11 +77,18 @@ private:
     ObjectData* next() const noexcept { return next_.load(std::memory_order_relaxed); }
     void setNext(ObjectData* next) noexcept {
         RuntimeAssert(next, "next cannot be nullptr");
-        next_.store(next, std::memory_order_relaxed);
+        if (isGcRoot()) {
+            next_.store(reinterpret_cast<ObjectData *>((size_t)next + kObjectCopy), std::memory_order_relaxed);
+        } else {
+            next_.store(next, std::memory_order_relaxed);
+        }
     }
     bool trySetNext(ObjectData* next) noexcept {
         RuntimeAssert(next, "next cannot be nullptr");
         ObjectData* expected = nullptr;
+        if (isGcRoot()) {
+            expected = reinterpret_cast<ObjectData*>(kObjectGCRoot);
+        }
         return next_.compare_exchange_strong(expected, next, std::memory_order_relaxed);
     }
 

@@ -5,6 +5,8 @@
 
 package org.jetbrains.kotlin.fir.backend
 
+import org.jetbrains.kotlin.KtSourceElement
+import org.jetbrains.kotlin.backend.common.CodegenUtil
 import org.jetbrains.kotlin.backend.common.actualizer.ClassActualizationInfo
 import org.jetbrains.kotlin.backend.common.actualizer.SpecialFakeOverrideSymbolsResolver
 import org.jetbrains.kotlin.descriptors.Modality
@@ -36,6 +38,7 @@ import org.jetbrains.kotlin.ir.util.defaultType
 import org.jetbrains.kotlin.ir.util.parentAsClass
 import org.jetbrains.kotlin.name.StandardClassIds.Annotations.EnhancedNullability
 import org.jetbrains.kotlin.name.StandardClassIds.Annotations.FlexibleNullability
+import org.jetbrains.kotlin.util.wrapIntoSourceCodeAnalysisExceptionIfNeeded
 import org.jetbrains.kotlin.utils.addToStdlib.applyIf
 import org.jetbrains.kotlin.utils.addToStdlib.runIf
 import org.jetbrains.kotlin.utils.addToStdlib.shouldNotBeCalled
@@ -192,23 +195,38 @@ class Fir2IrDelegatedMembersGenerationStrategy(
     fun generateDelegatedBodies() {
         for (delegatedInfo in delegatedInfos) {
             val (delegatedMember, delegateTargetFromBaseType, classSymbolOfDelegateField, delegateField, parent) = delegatedInfo
-            when (delegatedMember) {
-                is IrSimpleFunction -> generateDelegatedFunctionBody(
-                    delegatedMember,
-                    delegateTargetFromBaseType as IrSimpleFunction,
-                    classSymbolOfDelegateField,
-                    delegateField,
-                    parent,
-                    Kind.Function
-                )
-                is IrProperty -> generateDelegatedPropertyBody(
-                    delegatedMember,
-                    delegateTargetFromBaseType as IrProperty,
-                    classSymbolOfDelegateField,
-                    delegateField,
-                    parent
-                )
-                else -> error("Unexpected member kind: ${delegatedMember::class.qualifiedName}")
+            try {
+                when (delegatedMember) {
+                    is IrSimpleFunction -> generateDelegatedFunctionBody(
+                        delegatedMember,
+                        delegateTargetFromBaseType as IrSimpleFunction,
+                        classSymbolOfDelegateField,
+                        delegateField,
+                        parent,
+                        Kind.Function
+                    )
+                    is IrProperty -> generateDelegatedPropertyBody(
+                        delegatedMember,
+                        delegateTargetFromBaseType as IrProperty,
+                        classSymbolOfDelegateField,
+                        delegateField,
+                        parent
+                    )
+                    else -> error("Unexpected member kind: ${delegatedMember::class.qualifiedName}")
+                }
+            } catch (e: Throwable) {
+                val irFile = classSymbolOfDelegateField.owner.file
+                CodegenUtil.reportBackendException(
+                    e.wrapIntoSourceCodeAnalysisExceptionIfNeeded(irFile.sourceElement() as? KtSourceElement),
+                    "generate delegated body",
+                    irFile.fileEntry.name,
+                    "generate delegated member: ${delegatedMember.name}"
+                ) { offset ->
+                    irFile.fileEntry.takeIf { it.supportsDebugInfo }?.let {
+                        val (line, column) = it.getLineAndColumnNumbers(offset)
+                        line to column
+                    }
+                }
             }
         }
     }

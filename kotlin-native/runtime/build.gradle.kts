@@ -122,7 +122,7 @@ bitcode {
                             "sort.c",
                             "state.c"
                     ))
-                    headersDirs.setFrom(srcRoot.dir("c/include"))
+                    headersDirs.setFrom(srcRoot.dir("c/include"), "src/main/cpp")
                 }
             }
 
