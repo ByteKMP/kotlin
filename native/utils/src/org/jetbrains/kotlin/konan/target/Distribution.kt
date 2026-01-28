@@ -10,7 +10,6 @@ import org.jetbrains.kotlin.konan.properties.Properties
 import org.jetbrains.kotlin.konan.properties.keepOnlyDefaultProfiles
 import org.jetbrains.kotlin.konan.properties.loadProperties
 import org.jetbrains.kotlin.konan.util.DependencyDirectories
-import java.nio.file.Path
 
 class Distribution private constructor(private val serialized: Serialized) : java.io.Serializable {
     constructor(
@@ -24,13 +23,23 @@ class Distribution private constructor(private val serialized: Serialized) : jav
     val konanHome by serialized::konanHome
     private val onlyDefaultProfiles by serialized::onlyDefaultProfiles
     private val runtimeFileOverride by serialized::runtimeFileOverride
-    private val propertyOverrides by serialized::propertyOverrides
+    private val propertyOverrides = createOverrides()
     private val konanDataDir by serialized::konanDataDir
 
     val localKonanDir = DependencyDirectories.getLocalKonanDir(konanDataDir)
 
     val konanSubdir = "$konanHome/konan"
     val mainPropertyFileName = "$konanSubdir/konan.properties"
+
+    private fun createOverrides(): Map<String, String>? {
+        val customURL = System.getProperty("kotlin.native.bytedanceRepositoryURL")
+        val oldOverride = serialized.propertyOverrides
+        if (customURL == null) return serialized.propertyOverrides
+        if(oldOverride.isNullOrEmpty()) return mapOf("bytedanceDependenciesUrl" to customURL)
+        return oldOverride.toMutableMap()
+            .apply { put("bytedanceDependenciesUrl", customURL) }
+            .toMap()
+    }
 
     private fun propertyFilesFromConfigDir(configDir: String, genericName: String): List<File> {
         val directory = File(configDir, "platforms/$genericName")

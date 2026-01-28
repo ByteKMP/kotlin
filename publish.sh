@@ -72,6 +72,7 @@ echo "\n🚀 开始执行发布命令：./gradlew $PUBLISH_TASK -Dversion=$VERSI
   -PdefaultSnapshotVersion=$VERSION \
   -Pkotlin.native.enabled=true \
   -Pteamcity=true \
+  --stacktrace \
   --no-daemon \
   $PUBLISH_TASK  # 动态选择发布任务
 PUBLISH_EXIT_CODE=$?  # 保存发布命令的退出码

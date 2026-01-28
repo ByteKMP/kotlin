@@ -33,6 +33,7 @@ object Config {
     const val IS_JPS_BUILD_ENABLED = "jpsBuild"
 
     const val CUSTOM_MAVEN_RUL = "customMavenURL"
+    const val CUSTOM_BYTEDANCE_REPOSITORY_URL = "kotlin.native.bytedanceRepositoryURL"
 }
 
 abstract class PropertiesValueSource : ValueSource<Properties, PropertiesValueSource.Parameters> {
@@ -319,4 +320,10 @@ customMavenUrl?.let {
     settings.pluginManagement.repositories {
         maven { url = uri(it) }
     }
+}
+
+val customNativeDependenciesUrl = loadLocalOrGradleProperty(Config.CUSTOM_BYTEDANCE_REPOSITORY_URL).orNull
+
+customNativeDependenciesUrl?.let {
+    System.setProperty(Config.CUSTOM_BYTEDANCE_REPOSITORY_URL, customNativeDependenciesUrl)
 }
