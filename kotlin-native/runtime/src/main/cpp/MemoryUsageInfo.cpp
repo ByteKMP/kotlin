@@ -24,7 +24,7 @@ size_t kotlin::GetPeakResidentSetSizeBytes() noexcept {
     return memoryCounters.PeakWorkingSetSize;
 }
 
-#elif KONAN_LINUX || KONAN_MACOSX || KONAN_IOS || KONAN_WATCHOS || KONAN_OHOS
+#elif KONAN_LINUX || KONAN_MACOSX || KONAN_IOS || KONAN_TVOS || KONAN_WATCHOS || KONAN_OHOS
 
 #include <sys/time.h>
 #include <sys/resource.h>

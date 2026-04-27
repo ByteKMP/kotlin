@@ -16,6 +16,17 @@
 #include "TypeLayout.hpp"
 #include "Utils.hpp"
 
+#if KONAN_LINUX || KONAN_OHOS
+extern "C" uint8_t __LLVM_StackMaps;
+extern "C" uint8_t __LLVM_StackMap_Offsets;
+#define LLVM_STACKMAP_OFFSETS_SYMBOL (&__LLVM_StackMap_Offsets)
+#define LLVM_STACKMAP_SYMBOL (&__LLVM_StackMaps)
+#else
+extern "C" uint8_t _LLVM_StackMaps;
+extern "C" uint8_t _LLVM_StackMap_Offsets;
+#define LLVM_STACKMAP_OFFSETS_SYMBOL (&_LLVM_StackMap_Offsets)
+#define LLVM_STACKMAP_SYMBOL (&_LLVM_StackMaps)
+#endif
 namespace kotlin {
 
 namespace alloc {
@@ -49,12 +60,8 @@ public:
 
         void onAllocation(ObjHeader* object) noexcept;
 
-        bool isMarking() noexcept { return isMarking_; }
-        void setMarking(bool isMarking) noexcept { isMarking_ = isMarking; }
-
     private:
         std::unique_ptr<Impl> impl_;
-        volatile bool isMarking_;
     };
 
     // Header to be placed before each heap object. GC will use this to keep its data if needed.
@@ -86,45 +93,22 @@ public:
 
     void configureMainThreadFinalizerProcessor(std::function<void(alloc::RunLoopFinalizerProcessorConfig&)> f) noexcept;
     bool mainThreadFinalizerProcessorAvailable() noexcept;
-    bool isConservativeCompactOn() noexcept { return conservativeCompactState == COMPACT_ON; }
-    bool isConservativeCompactRunning() noexcept { return conservativeCompactState == COMPACT_RUNNING; }
-    void setConservativeCompact(int state) noexcept { conservativeCompactState = state; }
-public:
-    static const int COMPACT_ON = 1;
-    static const int COMPACT_RUNNING = 2;
-    static const int COMPACT_OFF = 3;
 
 private:
     std::unique_ptr<Impl> impl_;
-    volatile int conservativeCompactState;
 };
 
 void beforeHeapRefUpdate(mm::DirectRefAccessor ref, ObjHeader* value, bool loadAtomic) noexcept;
 OBJ_GETTER(weakRefReadBarrier, std_support::atomic_ref<ObjHeader*> weakReferee) noexcept;
 
 bool isMarked(ObjHeader* object) noexcept;
-void trySetCopyObj(ObjHeader* object, ObjHeader* copyObject) noexcept;
-void trySetGcRoot(ObjHeader* object) noexcept;
-ObjHeader* copyObj(ObjHeader* object) noexcept;
-bool isGcRoot(ObjHeader* object) noexcept;
-bool isCopying(ObjHeader* object) noexcept;
-bool isCopied(ObjHeader* object) noexcept;
-//kNoQueueMark=1作用gc期间生成的对象，kObjectGCRoot作用Mark阶段老对象不冲突
-static constexpr intptr_t kObjectGCRoot = 1;
-static constexpr intptr_t kObjectCopy = 2;
-static constexpr intptr_t kGcRootType = 100;
-static constexpr intptr_t kGcRootStackType = 101;
-static constexpr intptr_t kGcRootTlsType = 102;
-static constexpr intptr_t kGcRootGlobalType = 103;
-static constexpr intptr_t kGcRootStableType = 104;
-static constexpr intptr_t kObjectType = 1;
-static constexpr intptr_t kArrayType = 2;
 
 // This will drop the mark bit if it was set and return `true`.
 // If the mark bit was unset, this will return `false`.
 bool tryResetMark(GC::ObjectData& objectData) noexcept;
 
 inline constexpr bool kSupportsMultipleMutators = true;
+
 } // namespace gc
 
 template <>

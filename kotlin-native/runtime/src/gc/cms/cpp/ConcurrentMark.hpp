@@ -18,7 +18,6 @@
 #include "Utils.hpp"
 #include "concurrent/Once.hpp"
 
-
 namespace kotlin::gc::mark {
 
 /**
@@ -144,7 +143,6 @@ private:
     GCHandle gcHandle_ = GCHandle::invalid();
     std::optional<mm::ThreadRegistry::Iterable> lockedMutatorsList_;
     ManuallyScoped<ParallelProcessor, true> parallelProcessor_{};
-    mm::ThreadData* threadData = nullptr;
 
     RWSpinLock<MutexThreadStateHandling::kIgnore> markTerminationMutex_;
 };

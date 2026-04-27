@@ -9,9 +9,14 @@
 #include "GCStatistics.hpp"
 #include "Utils.hpp"
 #include "GCImpl.hpp"
+#include "ThreadData.hpp"
+#include "StackMap.hpp"
+#include <iostream>
 
 using namespace kotlin;
 
+#define DUMP_DEBUG_INFO 0
+#define ENABLE_LAZY_STACKMAP 1
 namespace {
 
 class FlushActionActivator final : public mm::ExtraSafePointActionActivator<FlushActionActivator> {};
@@ -44,35 +49,21 @@ void gc::mark::ConcurrentMark::runMainInSTW() {
     ParallelProcessor::Worker mainWorker(*parallelProcessor_);
     GCLogDebug(gcHandle().getEpoch(), "Creating main (#0) mark worker");
 
-    if (threadData == nullptr) {
-        mm::ThreadRegistry::Instance().RegisterGCThread();
-        threadData = mm::ThreadRegistry::Instance().CurrentThreadData();
-    }
-
     // create mutator mark queues
-    bool isConservativeCompact = mm::GlobalData::Instance().gc().isConservativeCompactOn();
     for (auto& thread : *lockedMutatorsList_) {
-        if (threadData != nullptr && threadData->threadId() == thread.threadId()) {
-            continue;
-        }
         thread.gc().impl().gc().mark().markQueue().construct(*parallelProcessor_);
-        thread.gc().setMarking(isConservativeCompact);
     }
 
-    threadData->gc().setMarking(isConservativeCompact);
     completeMutatorsRootSet(mainWorker);
 
     barriers::enableBarriers(gcHandle().getEpoch());
-    if (!isConservativeCompact) {
-        resumeTheWorld(gcHandle());
-    }
+#if DUMP_DEBUG_INFO
+    std::cout << "stw1 end" << std::endl;
+#endif
+    resumeTheWorld(gcHandle());
 
     // global root set must be collected after all the mutator's global data have been published
     collectRootSetGlobals<MarkTraits>(gcHandle(), mainWorker);
-    if (isConservativeCompact) {
-        std::lock_guard<std::mutex> lock(mm::GlobalData::Instance().mutexStackObjectRegistry);
-        mm::GlobalData::Instance().getStackObjectRegistry().completeAdd();
-    }
 
     // Mutator threads might release their internal batch at a pretty arbitrary moment (during a barrier execution with overflow).
     // So there are not so many reliable ways to track releases of new work.
@@ -100,25 +91,16 @@ void gc::mark::ConcurrentMark::runMainInSTW() {
 
     gc::processWeaks<DefaultProcessWeaksTraits>(gcHandle(), mm::SpecialRefRegistry::instance());
 
-    if (!terminateInSTW && !isConservativeCompact) {
+    if (!terminateInSTW) {
         stopTheWorld(gcHandle(), "GC stop the world #2: prepare to sweep");
     }
+#if DUMP_DEBUG_INFO
+    std::cout << "stw2 start" << std::endl;
+#endif
 
     barriers::disableBarriers();
-    threadData->gc().setMarking(false);
-    threadData->allocator().prepareForGC();
-
-    if (isConservativeCompact) {
-        std::lock_guard<std::mutex> lock(mm::GlobalData::Instance().mutexStackObjectRegistry);
-        mm::GlobalData::Instance().getStackObjectRegistry().clear();
-        mm::GlobalData::Instance().gc().setConservativeCompact(GC::COMPACT_OFF);
-    }
 
     for (auto& thread : *lockedMutatorsList_) {
-        thread.gc().setMarking(false);
-        if (threadData != nullptr && threadData->threadId() == thread.threadId()) {
-            continue;
-        }
         thread.gc().impl().gc().mark().markQueue().destroy();
     }
     endMarkingEpoch();
@@ -136,10 +118,72 @@ gc::GCHandle& gc::mark::ConcurrentMark::gcHandle() {
 void gc::mark::ConcurrentMark::completeMutatorsRootSet(MarkTraits::MarkQueue& markQueue) {
     // workers compete for mutators to collect their root set
     for (auto& thread : *lockedMutatorsList_) {
-        if (threadData != nullptr && threadData->threadId() == thread.threadId()) {
+        tryCollectRootSet(thread, markQueue);
+    }
+}
+
+[[maybe_unused]] static uint64_t *GetStackMapAddress(uint64_t *fp, uint32_t *funcStartPC, mm::ThreadData& thread) {
+#if KONAN_MACOSX
+    uint64_t *stackMapAddress = (uint64_t *)*(fp - 2);
+#else // KONAN_MACOSX
+    /*  .Ltmp0:   // .Ltmp0 = function - 4
+        .word   ".Lstackmap_start.function"-.Ltmp0
+        "function":
+    */
+    int32_t stackmap2FuncStartOffset = static_cast<int32_t>(*(funcStartPC - 1));
+    uint64_t *stackMapAddress = reinterpret_cast<uint64_t*>(
+        (reinterpret_cast<uintptr_t>(funcStartPC) - 4) + stackmap2FuncStartOffset);
+#endif // ~KONAN_MACOSX
+    return stackMapAddress;
+}
+
+static void CollectStackMapBaseRoot(mm::ThreadData& thread, uint64_t* fp, uint32_t* pc, std::vector<int32_t> &baseRoots) {
+#if ENABLE_LAZY_STACKMAP
+    uint32_t *funcStartPC = (uint32_t *)*(fp - 1);
+    uint64_t *stackMapAddress = GetStackMapAddress(fp, funcStartPC, thread);
+    std::unordered_map<int32_t, std::vector<int32_t>> base2DerivedOffsets;
+    stackMap::StackMapBuilder stackMapBuilder(reinterpret_cast<uintptr_t>(funcStartPC),
+        reinterpret_cast<uintptr_t>(pc), stackMapAddress);
+    stackMapBuilder.collectHeapReferenceMap(base2DerivedOffsets);
+    for (auto elem : base2DerivedOffsets) {
+        baseRoots.push_back(elem.first);
+    }
+#else // else of ENABLE_LAZY_STACKMAP
+    auto& pc2CallSiteInfos = thread.gc().impl().gc().gc().stackMap().pc2CallSiteInfo();
+    auto callsitInfoIt = pc2CallSiteInfos.find((uintptr_t)pc);
+    if (callsitInfoIt != pc2CallSiteInfos.end()) {
+        for (auto& callsite : callsitInfoIt->second) {
+            baseRoots.push_back(callsite.second);
+        }
+    }
+#endif // end of ENABLE_LAZY_STACKMAP
+}
+
+template <typename MarkTraits>
+ALWAYS_INLINE void ProcessStackFrame(typename MarkTraits::MarkQueue& markQueue, mm::ThreadData& thread, uint64_t* fp, uint32_t* pc) {
+    std::vector<int32_t> baseRoots;
+    CollectStackMapBaseRoot(thread, fp, pc, baseRoots);
+    for (auto& baseRootOffset : baseRoots) {
+        uintptr_t address = (uintptr_t)fp + baseRootOffset;
+        ObjHeader* object = (ObjHeader*)*((uint64_t*)address);
+
+        // skip null objects
+        if (!object) {
             continue;
         }
-        tryCollectRootSet(thread, markQueue);
+        KNStateWord *word = reinterpret_cast<KNStateWord*>(object);
+        if (!(word->IsValid())) {
+            continue;
+        }
+
+        [[maybe_unused]] bool result = gc::internal::collectRoot<MarkTraits>(markQueue, object);
+#if DUMP_DEBUG_INFO
+        if (result) {
+            std::cout << "    Stackmap collecting stack root: 0x" << std::hex << (uintptr_t)(object) << std::dec << "\n";
+        } else {
+            std::cout << "    Stackmap skipping stack root: 0x" << std::hex << (uintptr_t)(object) << std::dec << "\n";
+        }
+#endif
     }
 }
 
@@ -149,7 +193,59 @@ void gc::mark::ConcurrentMark::tryCollectRootSet(mm::ThreadData& thread, MarkTra
 
     GCLogDebug(gcHandle().getEpoch(), "Root set collection on thread %d for thread %d", konan::currentThreadId(), thread.threadId());
     gcData.publish();
+
     collectRootSetForThread<MarkTraits>(gcHandle(), markQueue, thread);
+    auto& currentKotlinFrame = thread.getLastKotlinFrame();
+    const auto& frameKinds = currentKotlinFrame.kindStack_;
+    const size_t stackSize = currentKotlinFrame.fpStack_.size();
+
+    // Walk Kotlin segments between EXIT and ENTRY
+    // Verify parity (Fail-fast as requested by USER)
+    if (stackSize % 2 != 0) {
+        RuntimeLogInfo({kTagGC}, "CRITICAL ERROR: Unbalanced Kotlin stack frames (size %zu) for thread %d. Missing Restore call?",
+                       stackSize, thread.threadId());
+        thread.printLastKotlinFrameLog();
+        abort();
+    }
+
+    for (int i = stackSize - 1; i >= 0; i -= 2) {
+        FrameKind exitKind = static_cast<FrameKind>(frameKinds[i]);
+        FrameKind entryKind = static_cast<FrameKind>(frameKinds[i - 1]);
+
+        // Identity-based validation of the pair to detect misaligned transitions
+        if (!IsExitFrame(exitKind) || !IsEntryFrame(entryKind)) {
+            RuntimeLogInfo({kTagGC}, "CRITICAL ERROR: Invalid frame sequence at index %d for thread %d: ExitKind(%d), EntryKind(%d)",
+                           i, thread.threadId(), (int)exitKind, (int)entryKind);
+            thread.printLastKotlinFrameLog();
+            abort();
+        }
+
+        uint64_t* fp = currentKotlinFrame.fpStack_[i];
+        uint32_t* pc = currentKotlinFrame.pcStack_[i];
+        uint64_t* stopFp = currentKotlinFrame.fpStack_[i - 1];
+
+        // Walk Kotlin segments between EXIT and ENTRY
+        // Skip Cpp frame
+        if (!IsKotlinFrame(exitKind)) {
+            pc = (uint32_t*)*(fp + 1);
+            fp = (uint64_t*)*fp;
+        }
+
+        while (fp != stopFp) {
+            ProcessStackFrame<MarkTraits>(markQueue, thread, fp, pc);
+            if (fp == nullptr) {
+                abort();
+            }
+            pc = (uint32_t*)*(fp + 1);
+            fp = (uint64_t*)*fp;
+        }
+
+        // Precise Judgment for stopFp: 
+        // Only mark the entry boundary's caller if it's guaranteed to be Kotlin.
+        if (IsKotlinFrame(entryKind)) {
+            ProcessStackFrame<MarkTraits>(markQueue, thread, fp, pc);
+        }
+    }
 }
 
 /** Terminates the mark loop if possible, otherwise returns `false`. */
@@ -179,9 +275,6 @@ bool gc::mark::ConcurrentMark::tryTerminateMark(std::size_t& everSharedBatches) 
 
 void gc::mark::ConcurrentMark::flushMutatorQueues() noexcept {
     for (auto& mutator : *lockedMutatorsList_) {
-        if (threadData != nullptr && threadData->threadId() == mutator.threadId()) {
-            continue;
-        }
         mutator.gc().impl().gc().mark().flushAction_.construct();
     }
 
@@ -192,9 +285,6 @@ void gc::mark::ConcurrentMark::flushMutatorQueues() noexcept {
         while (true) {
             bool allDone = true;
             for (auto& mutator : *lockedMutatorsList_) {
-                if (threadData != nullptr && threadData->threadId() == mutator.threadId()) {
-                    continue;
-                }
                 auto& markData = mutator.gc().impl().gc().mark();
                 if (mutator.suspensionData().suspendedOrNative()) {
                     markData.ensureFlushActionExecuted();
@@ -209,18 +299,12 @@ void gc::mark::ConcurrentMark::flushMutatorQueues() noexcept {
 
     // It's guaranteed by the activator that no mutator thread would access somethingFlushed_ at this point.
     for (auto& mutator : *lockedMutatorsList_) {
-        if (threadData != nullptr && threadData->threadId() == mutator.threadId()) {
-            continue;
-        }
         mutator.gc().impl().gc().mark().flushAction_.destroy();
     }
 }
 
 void gc::mark::ConcurrentMark::resetMutatorFlags() {
     for (auto& mut : *lockedMutatorsList_) {
-        if (threadData != nullptr && threadData->threadId() == mut.threadId()) {
-            continue;
-        }
         mut.gc().impl().gc().clearMarkFlags();
     }
 }

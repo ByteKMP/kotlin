@@ -19,6 +19,9 @@
 #endif
 #ifdef KONAN_OHOS
 #include <hilog/log.h>
+// region Tencent Code
+#include <hitrace/trace.h>
+// endregion
 #endif
 #include <cstdio>
 #include <cstdlib>
@@ -38,13 +41,6 @@
 #include "CompilerConstants.hpp"
 #include "Porting.h"
 #include "KAssert.h"
-
-#ifdef KONAN_OHOS
-#undef LOG_DOMAIN
-#define LOG_DOMAIN 0x9999
-#undef LOG_TAG
-#define LOG_TAG "Konan_main"
-#endif
 
 using namespace kotlin;
 
@@ -71,10 +67,7 @@ void consoleWriteUtf8(const char* utf8, uint32_t sizeBytes) {
     ::write(STDOUT_FILENO, utf8, sizeBytes);
   }
 #elif KONAN_OHOS
-  if (kotlin::compiler::shouldContainDebugInfo()) {
-    OH_LOG_Print(LOG_APP, LOG_INFO, 0x9998, "Konan", "%{public}s", utf8);
-    ::write(STDOUT_FILENO, utf8, sizeBytes);
-  }
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, "Konan_main", "%{public}s", utf8);
 #else
   ::write(STDOUT_FILENO, utf8, sizeBytes);
 #endif
@@ -89,10 +82,7 @@ void consoleErrorUtf8(const char* utf8, uint32_t sizeBytes) {
     ::write(STDERR_FILENO, utf8, sizeBytes);
   }
 #elif KONAN_OHOS
-//  if (kotlin::compiler::shouldContainDebugInfo()) {
-    OH_LOG_Print(LOG_APP, LOG_ERROR, 0x9998, "Konan", "%{public}s", utf8);
-    ::write(STDERR_FILENO, utf8, sizeBytes);
-//  }
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, "Konan_main", "%{public}s", utf8);
 #else
   ::write(STDERR_FILENO, utf8, sizeBytes);
 #endif
@@ -263,7 +253,9 @@ NO_EXTERNAL_CALLS_CHECK int currentThreadId() {
     return tid;
 #elif KONAN_ANDROID
     return gettid();
-#elif KONAN_LINUX || KONAN_OHOS
+#elif KONAN_OHOS
+    return gettid();
+#elif KONAN_LINUX
     return gettid();
 #elif KONAN_WINDOWS
   return GetCurrentThreadId();
@@ -288,10 +280,6 @@ uint64_t getTimeNanos() {
 
 uint64_t getTimeMicros() {
   return duration_cast<microseconds>(steady_time_clock::now().time_since_epoch()).count();
-}
-
-bool isLittleEndian() {
-  return __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__;
 }
 
 }  // namespace konan

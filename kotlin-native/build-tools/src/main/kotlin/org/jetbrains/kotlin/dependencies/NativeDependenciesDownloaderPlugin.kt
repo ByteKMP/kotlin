@@ -81,8 +81,6 @@ abstract class NativeDependenciesDownloaderExtension @Inject constructor(private
      */
     abstract val repositoryURL: Property<String>
 
-    abstract val bytedanceRepositoryURL: Property<String>
-
     abstract class Target @Inject constructor(
             private val owner: NativeDependenciesDownloaderExtension,
             private val _target: TargetWithSanitizer,
@@ -106,7 +104,6 @@ abstract class NativeDependenciesDownloaderExtension @Inject constructor(private
                     owner.dependenciesDirectory.apply { finalizeValue() }.asFile.get(),
                     loader,
                     owner.repositoryURL.apply { finalizeValue() }.get(),
-                    owner.bytedanceRepositoryURL.apply { finalizeValue() }.get(),
                     keepUnstable = false) { _, _, _ ->
                 error("This is used as dependency resolver only, downloading cannot be performed")
             }
@@ -120,7 +117,6 @@ abstract class NativeDependenciesDownloaderExtension @Inject constructor(private
             target.set(this@Target.target)
             dependenciesDirectory.set(owner.dependenciesDirectory)
             repositoryURL.set(owner.repositoryURL)
-            bytedanceRepositoryURL.set(owner.bytedanceRepositoryURL)
         }
 
         init {

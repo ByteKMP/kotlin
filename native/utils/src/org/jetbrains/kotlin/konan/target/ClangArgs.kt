@@ -27,8 +27,9 @@ sealed class ClangArgs(
 
     private val absoluteTargetToolchain = configurables.absoluteTargetToolchain
     private val absoluteTargetSysRoot = configurables.absoluteTargetSysRoot
-    private val absoluteLlvmHome = configurables.absoluteLlvmHome
+    private val absoluteLlvmHome = configurables.absoluteLlvmHome(configurables.target)
     private val target = configurables.target
+    private val targetCPU = configurables.targetCpu
     private val targetTriple = configurables.targetTriple
 
     // TODO: Should be dropped in favor of real MSVC target.
@@ -51,7 +52,6 @@ sealed class ClangArgs(
                     "HAS_FOUNDATION_FRAMEWORK".takeIf { target.hasFoundationFramework() },
                     "HAS_UIKIT_FRAMEWORK".takeIf { target.hasUIKitFramework() },
                     "REPORT_BACKTRACE_TO_IOS_CRASH_LOG".takeIf { target.supportsIosCrashLog() },
-                    "NEED_SMALL_BINARY".takeIf { target.needSmallBinary() },
                     "SUPPORTS_GRAND_CENTRAL_DISPATCH".takeIf { target.supportsGrandCentralDispatch },
                     "SUPPORTS_SIGNPOSTS".takeIf { target.supportsSignposts },
             ).map { "KONAN_$it=1" }
@@ -195,6 +195,12 @@ sealed class ClangArgs(
             )
         }
 
+        KonanTarget.OHOS_ARM64 -> listOf(
+            "-mcpu=$targetCPU",
+            "-I$absoluteTargetSysRoot/usr/include/$targetTriple",
+            "-I$absoluteLlvmHome/lib/clang/12.0.1/include"
+        )
+
         else -> emptyList()
     }
 
@@ -226,10 +232,7 @@ sealed class ClangArgs(
             // See e.g. http://lists.llvm.org/pipermail/cfe-dev/2013-November/033680.html
             // We workaround the problem with -isystem flag below.
             // TODO: Revise after update to LLVM 10.
-        when (configurables) {
-            is OhOsConfigurables -> emptyList()
-            else -> listOf("-isystem", "$absoluteLlvmHome/lib/clang/${configurables.llvmVersion}/include")
-        }
+            listOf("-isystem", "$absoluteLlvmHome/lib/clang/${configurables.llvmVersion}/include")
 
     /**
      * libclang args for plain C and Objective-C.
@@ -245,13 +248,7 @@ sealed class ClangArgs(
      * Note that it's different from [clangXXArgs].
      */
     val libclangXXArgs: List<String> =
-        libclangSpecificArgs + clangXXArgs + when (configurables) {
-            is OhOsConfigurables -> arrayOf(
-                "-isystem",
-                "${absoluteLlvmHome}/include/libcxx-ohos/include/c++/v1"
-            )
-            else -> emptyArray()
-        }
+            libclangSpecificArgs + clangXXArgs
 
     private val targetClangCmd
             = listOf("${absoluteLlvmHome}/bin/clang") + clangArgs
@@ -262,17 +259,12 @@ sealed class ClangArgs(
     private val targetArCmd
             = listOf("${absoluteLlvmHome}/bin/llvm-ar")
 
-    // FIXME: use absoluteLlvmHome instead in the future.
-    private val llvmProfdataCmd
-            = listOf("${absoluteTargetToolchain}/bin/llvm-profdata")
 
     fun clangC(vararg userArgs: String) = targetClangCmd + userArgs.asList()
 
     fun clangCXX(vararg userArgs: String) = targetClangXXCmd + userArgs.asList()
 
     fun llvmAr(vararg userArgs: String) = targetArCmd + userArgs.asList()
-
-    fun llvmProfdata(vararg userArgs: String) = llvmProfdataCmd + userArgs.asList()
 
     /**
      * Should be used when compiling library for JNI.

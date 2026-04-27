@@ -13,11 +13,10 @@
 #include "AtomicStack.hpp"
 #include "ExtraObjectPage.hpp"
 #include "GCStatistics.hpp"
-#include "ReusedPage.hpp"
 
 namespace kotlin::alloc {
 
-template <class T,bool reuse>
+template <class T>
 class PageStore {
 public:
     using GCSweepScope = typename T::GCSweepScope;
@@ -51,16 +50,6 @@ public:
             used_.Push(page);
             return page;
         }
-        if (reuse) {
-            ReusedPage<T>* data;
-            if ((data = reuse_.Pop())) {
-                page = data->data();
-                page->ReusePages(cellCount);
-                delete data;
-                used_.Push(page);
-                return page;
-            }
-        }
         {
             auto handle = gc::GCHandle::currentEpoch();
             ScopeGuard counterGuard(
@@ -74,16 +63,6 @@ public:
                 if ((page = SweepSingle(sweepHandle, page, unswept_, used_, finalizerQueue))) {
                     return page;
                 }
-            }
-        }
-        if (reuse) {
-            ReusedPage<T>* data;
-            if ((data = reuse_.Pop())) {
-                page = data->data();
-                page->ReusePages(cellCount);
-                delete data;
-                used_.Push(page);
-                return page;
             }
         }
         if ((page = empty_.Pop())) {
@@ -112,14 +91,6 @@ public:
         while ((page = ready_.Pop())) page->Destroy();
         while ((page = used_.Pop())) page->Destroy();
         while ((page = unswept_.Pop())) page->Destroy();
-        if (reuse) {
-            ReusedPage <T> *data;
-            while ((data = reuse_.Pop())) {
-                T* page = data->data();
-                page->Destroy();
-                delete data;
-            }
-        }
     }
 
 private:
@@ -134,12 +105,7 @@ private:
                 to.Push(page);
                 return page;
             }
-            if (reuse) {
-                page->RecyclePages();
-                reuse_.Push(new ReusedPage<T>(page));
-            } else {
-                empty_.Push(page);
-            }
+            empty_.Push(page);
         } while ((page = from.Pop()));
         return nullptr;
     }
@@ -158,29 +124,12 @@ private:
         while (T* page = ready_.Pop()) page->Destroy();
         while (T* page = used_.Pop()) page->Destroy();
         while (T* page = unswept_.Pop()) page->Destroy();
-        if (reuse) {
-            ReusedPage <T> *data;
-            while ((data = reuse_.Pop())) {
-                T* page = data->data();
-                page->Destroy();
-                delete data;
-            }
-        }
-    }
-
-    template <typename F>
-    void TraversePages(F process) noexcept(noexcept(process(std::declval<T*>()))) {
-        empty_.TraverseElements(process);
-        ready_.TraverseElements(process);
-        used_.TraverseElements(process);
-        unswept_.TraverseElements(process);
     }
 
     AtomicStack<T> empty_;
     AtomicStack<T> ready_;
     AtomicStack<T> used_;
     AtomicStack<T> unswept_;
-    AtomicStack<ReusedPage<T>> reuse_;
 };
 
 } // namespace kotlin::alloc

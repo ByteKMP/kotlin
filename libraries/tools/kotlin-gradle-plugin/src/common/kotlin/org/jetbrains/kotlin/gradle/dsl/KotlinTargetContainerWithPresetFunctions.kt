@@ -155,6 +155,23 @@ interface KotlinTargetContainerWithPresetFunctions : KotlinTargetsContainerWithP
     fun androidNativeArm64(configure: Action<KotlinNativeTarget>) = androidNativeArm64 { configure.execute(this) }
 
 
+    fun ohosArm64(
+        name: String = "ohosArm64",
+        configure: KotlinNativeTarget.() -> Unit = { }
+    ): KotlinNativeTarget =
+        configureOrCreate(
+            name,
+            @Suppress("DEPRECATION")
+            presets.getByName("ohosArm64") as KotlinNativeTargetPreset,
+            configure
+        )
+
+    fun ohosArm64() = ohosArm64("ohosArm64") { }
+    fun ohosArm64(name: String) = ohosArm64(name) { }
+    fun ohosArm64(name: String, configure: Action<KotlinNativeTarget>) = ohosArm64(name) { configure.execute(this) }
+    fun ohosArm64(configure: Action<KotlinNativeTarget>) = ohosArm64 { configure.execute(this) }
+
+
     @Deprecated(DEPRECATED_TARGET_MESSAGE, level = DeprecationLevel.ERROR)
     fun iosArm32(
         name: String = "iosArm32",
@@ -499,22 +516,6 @@ interface KotlinTargetContainerWithPresetFunctions : KotlinTargetsContainerWithP
     fun linuxArm64(name: String) = linuxArm64(name) { }
     fun linuxArm64(name: String, configure: Action<KotlinNativeTarget>) = linuxArm64(name) { configure.execute(this) }
     fun linuxArm64(configure: Action<KotlinNativeTarget>) = linuxArm64 { configure.execute(this) }
-
-    fun ohosArm64(
-        name: String = "ohosArm64",
-        configure: KotlinNativeTarget.() -> Unit = { }
-    ): KotlinNativeTarget =
-        configureOrCreate(
-            name,
-            @Suppress("DEPRECATION")
-            presets.getByName("ohosArm64") as KotlinNativeTargetPreset,
-            configure
-        )
-
-    fun ohosArm64() = ohosArm64("ohosArm64") { }
-    fun ohosArm64(name: String) = ohosArm64(name) { }
-    fun ohosArm64(name: String, configure: Action<KotlinNativeTarget>) = ohosArm64(name) { configure.execute(this) }
-    fun ohosArm64(configure: Action<KotlinNativeTarget>) = ohosArm64 { configure.execute(this) }
 
 
     @Deprecated(DEPRECATED_TARGET_MESSAGE, level = DeprecationLevel.WARNING)

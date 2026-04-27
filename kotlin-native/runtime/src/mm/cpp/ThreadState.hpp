@@ -11,6 +11,7 @@
 
 #include "ThreadData.hpp"
 #include "ThreadSuspension.hpp"
+#include "StackTrace.hpp"
 
 namespace kotlin {
 
@@ -29,12 +30,37 @@ const char* ThreadStateName(ThreadState state) noexcept;
 // Switches the state of the given thread to `newState` and returns the previous thread state.
 ALWAYS_INLINE inline ThreadState SwitchThreadState(mm::ThreadData* threadData, ThreadState newState, bool reentrant = false) noexcept {
     RuntimeAssert(threadData != nullptr, "threadData must not be nullptr");
+    
+    // kotlin::PrintStackTraceStderr();
+    // // Save the last kotlin frame on every state switch.
+    // uint64_t* fp = (uint64_t*)__builtin_frame_address(0);
+    // uint32_t* pc = (uint32_t*)*(fp + 1);
+    // fp = (uint64_t*)*fp;
+    // threadData->setLastKotlinFrame(pc, fp);
+
     auto oldState = threadData->setState(newState);
     // TODO(perf): Mesaure the impact of this assert in debug and opt modes.
     RuntimeAssert(internal::isStateSwitchAllowed(oldState, newState, reentrant),
                   "Illegal thread state switch. Old state: %s. New state: %s.",
                   ThreadStateName(oldState), ThreadStateName(newState));
     return oldState;
+}
+
+ALWAYS_INLINE inline void SaveThreadLastKotlinFrame(mm::ThreadData* threadData, FrameKind kind) noexcept {
+    RuntimeAssert(threadData != nullptr, "threadData must not be nullptr");
+    // if (threadData == (mm::ThreadData* )0x0000000000000008) return;
+    // kotlin::PrintStackTraceStderr();
+    // Save the last kotlin frame on every state switch.
+    uint64_t* fp = (uint64_t*)__builtin_frame_address(0);
+    uint32_t* pc = (uint32_t*)*(fp + 1);
+    fp = (uint64_t*)*fp;
+    threadData->pushLastKotlinFrame(pc, fp, kind);
+}
+
+ALWAYS_INLINE inline void RestoreThreadLastKotlinFrame(mm::ThreadData* threadData, FrameKind kind) noexcept {
+    RuntimeAssert(threadData != nullptr, "threadData must not be nullptr");
+    if (threadData == (mm::ThreadData* )0x0000000000000008) return;
+    threadData->popLastKotlinFrame(kind);
 }
 
 // Asserts that the given thread is in the given state.

@@ -46,10 +46,19 @@ bool Kotlin_forceCheckedShutdown();
 #endif
 
 namespace kotlin {
-
 // Returns `true` if initialized.
 bool initializeGlobalRuntimeIfNeeded() noexcept;
-
 }
+
+struct InitGlobalsFrameGuard {
+    ALWAYS_INLINE InitGlobalsFrameGuard() { SaveStackFrameR2KInitGlobals(); }
+    ALWAYS_INLINE ~InitGlobalsFrameGuard() { RestoreStackFrameR2KInitGlobals(); }
+};
+
+// TODO: Make a proper frame for alloc type
+struct AllocInstanceFrameGuard {
+    ALWAYS_INLINE AllocInstanceFrameGuard() { SaveStackFrameK2RWeakRef(); }
+    ALWAYS_INLINE ~AllocInstanceFrameGuard() { RestoreStackFrameK2RWeakRef(); }
+};
 
 #endif // RUNTIME_RUNTIME_H

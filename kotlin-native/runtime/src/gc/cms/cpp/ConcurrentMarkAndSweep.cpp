@@ -6,6 +6,8 @@
 #include "ConcurrentMarkAndSweep.hpp"
 
 #include <optional>
+#include <string_view>
+#include <iostream>
 
 #include "AllocatorImpl.hpp"
 #include "CallsChecker.hpp"
@@ -17,6 +19,12 @@
 #include "ThreadSuspension.hpp"
 #include "GCState.hpp"
 #include "GCStatistics.hpp"
+
+#include <unistd.h>
+#include <fstream>
+
+#define DUMP_DEBUG_INFO 0
+#define ENABLE_LAZY_STACKMAP 1
 
 using namespace kotlin;
 
@@ -90,7 +98,43 @@ gc::ConcurrentMarkAndSweep::ConcurrentMarkAndSweep(
         GCHandle::getByEpoch(epoch).finalizersDone();
         state_.finalized(epoch);
     }),
+#if ENABLE_LAZY_STACKMAP
     mainThread_(createGCThread("Main GC thread", [this] { mainGCThreadBody(); })) {
+#else // ENABLE_LAZY_STACKMAP
+    mainThread_(createGCThread("Main GC thread", [this] { mainGCThreadBody(); })),
+#if KONAN_LINUX || KONAN_OHOS
+
+#if ENABLE_COMPERSSED_STACKMAP
+    compressStackMapBuilder_(&__LLVM_StackMaps) {
+    compressStackMapBuilder_.build();
+#if DUMP_DEBUG_INFO
+    compressStackMapBuilder_.print();
+#endif
+#else // else of ENABLE_COMPERSSED_STACKMAP
+    stackMap_(&__LLVM_StackMaps) {
+    stackMap_.build();
+#if DUMP_DEBUG_INFO
+    stackMap_.print();
+#endif
+#endif // ENABLE_COMPERSSED_STACKMAP end
+
+#else // else of (KONAN_LINUX || KONAN_OHOS)
+#if ENABLE_COMPERSSED_STACKMAP
+    compressStackMapBuilder_(&_LLVM_StackMaps) {
+    compressStackMapBuilder_.build();
+#if DUMP_DEBUG_INFO
+    compressStackMapBuilder_.print();
+#endif
+#else // else of ENABLE_COMPERSSED_STACKMAP
+    stackMap_(&_LLVM_StackMaps) {
+    stackMap_.build();
+#if DUMP_DEBUG_INFO
+    stackMap_.print();
+#endif
+#endif // ENABLE_COMPERSSED_STACKMAP end
+#endif // KONAN_LINUX || KONAN_OHOS end
+#endif // ~ENABLE_LAZY_STACKMAP
+
     RuntimeAssert(!mutatorsCooperate, "Cooperative mutators aren't supported yet");
     RuntimeAssert(auxGCThreads == 0, "Auxiliary GC threads aren't supported yet");
     RuntimeLogInfo({kTagGC}, "Concurrent Mark & Sweep GC initialized");
@@ -128,7 +172,11 @@ void gc::ConcurrentMarkAndSweep::mainGCThreadBody() {
 }
 
 void gc::ConcurrentMarkAndSweep::PerformFullGC(int64_t epoch) noexcept {
+#if DUMP_DEBUG_INFO
+    std::cout << "gc::ConcurrentMarkAndSweep::PerformFullGC" << std::endl;
+#endif
     std::unique_lock mainGCLock(gcMutex);
+
     auto gcHandle = GCHandle::create(epoch);
 
     markDispatcher_.beginMarkingEpoch(gcHandle);
@@ -136,11 +184,14 @@ void gc::ConcurrentMarkAndSweep::PerformFullGC(int64_t epoch) noexcept {
 
     stopTheWorld(gcHandle, "GC stop the world #1: collect root set");
 
+#if DUMP_DEBUG_INFO
+    std::cout << "stw1 start" << std::endl;
+#endif
+
     auto& scheduler = gcScheduler_;
     scheduler.onGCStart();
 
     state_.start(epoch);
-
     markDispatcher_.runMainInSTW();
 
     // TODO outline as mark_.isolateMarkedHeapAndFinishMark()
@@ -148,10 +199,8 @@ void gc::ConcurrentMarkAndSweep::PerformFullGC(int64_t epoch) noexcept {
     // All the mutations (incl. allocations) after this method will be subject for the next GC.
 
     // This should really be done by each individual thread while waiting
-    int threadCount = 0;
     for (auto& thread : kotlin::mm::ThreadRegistry::Instance().LockForIter()) {
         thread.allocator().prepareForGC();
-        ++threadCount;
     }
     allocator_.prepareForGC();
 
@@ -164,6 +213,9 @@ void gc::ConcurrentMarkAndSweep::PerformFullGC(int64_t epoch) noexcept {
     checkMarkCorrectness(*objectFactoryIterable);
 #endif
 
+#if DUMP_DEBUG_INFO
+    std::cout << "stw2 end" << std::endl;
+#endif
     resumeTheWorld(gcHandle);
 
 #ifndef CUSTOM_ALLOCATOR
@@ -182,11 +234,10 @@ void gc::ConcurrentMarkAndSweep::PerformFullGC(int64_t epoch) noexcept {
 #endif
     size_t liveBytes = gcHandle.getKeptSizeBytes();
     GCLogInfo(epoch, "live bytes after one gc: %zu bytes", liveBytes);
-    scheduler.onGCFinish(epoch, liveBytes);
+    scheduler.onGCFinish(epoch, gcHandle.getKeptSizeBytes());
     state_.finish(epoch);
     gcHandle.finalizersScheduled(finalizerQueue.size());
     gcHandle.finished();
-    mm::GlobalData::Instance().getSmartGC().updateGcState(liveBytes);
 
     if (!mainThreadFinalizerProcessor_.available()) {
         finalizerQueue.mergeIntoRegular();

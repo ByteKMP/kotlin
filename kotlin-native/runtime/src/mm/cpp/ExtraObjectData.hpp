@@ -11,6 +11,7 @@
 #include <cstdint>
 
 #include "Memory.h"
+#include "ReferenceOps.hpp"
 #include "TypeInfo.h"
 #include "Utils.hpp"
 #include "Weak.hpp"
@@ -48,45 +49,35 @@ public:
 
 #ifdef KONAN_OBJC_INTEROP
     std::atomic<void*>& AssociatedObject() noexcept { return associatedObject_; }
-
-    void setAssociatedObject(void* associatedObject) noexcept {
-        associatedObject_.store(associatedObject, std::memory_order_relaxed);
-    }
-
-    void* getAssociatedObject() noexcept {
-        if (HasAssociatedObject()) {
-            return associatedObject_.load(std::memory_order_relaxed);
-        }
-        return nullptr;
-    }
 #endif
     bool HasAssociatedObject() noexcept;
     void ReleaseAssociatedObject() noexcept;
 
     bool getFlag(Flags value) noexcept { return (flags_.load() & (1u << static_cast<uint32_t>(value))) != 0; }
     void setFlag(Flags value) noexcept { flags_.fetch_or(1u << static_cast<uint32_t>(value)); }
-    uint32_t getFlags() noexcept { return flags_.load(); }
-    void setFlags(uint32_t value) noexcept { flags_.fetch_or(value); }
 
-    uint32_t getHashCode() noexcept { return hashcode.load(); }
-    void setHashCode(uint32_t value) noexcept { hashcode.fetch_or(value); }
-
-    bool HasRegularWeakReferenceImpl() noexcept { return hasPointerBits(weakReferenceOrBaseObject_.load(), WEAK_REF_TAG); }
+    bool HasRegularWeakReferenceImpl() noexcept {
+        assertNotCRT();
+        return hasPointerBits(std_support::atomic_ref{weakReferenceOrBaseObject_}.load(), WEAK_REF_TAG);
+    }
     void ClearRegularWeakReferenceImpl() noexcept; // TODO: Only exists for the sake of GetBaseObject. Refactor to remove the need for it.
     ObjHeader* GetRegularWeakReferenceImpl() noexcept {
-        auto* pointer = weakReferenceOrBaseObject_.load();
+        assertNotCRT();
+        auto* pointer = std_support::atomic_ref{weakReferenceOrBaseObject_}.load();
         if (hasPointerBits(pointer, WEAK_REF_TAG)) return clearPointerBits(pointer, WEAK_REF_TAG);
         return nullptr;
     }
     ObjHeader* GetOrSetRegularWeakReferenceImpl(ObjHeader* object, ObjHeader* weakRef) noexcept {
-        if (weakReferenceOrBaseObject_.compare_exchange_strong(object, setPointerBits(weakRef, WEAK_REF_TAG))) {
+        assertNotCRT();
+        if (std_support::atomic_ref{weakReferenceOrBaseObject_}.compare_exchange_strong(object, setPointerBits(weakRef, WEAK_REF_TAG))) {
             return weakRef;
         } else {
             return clearPointerBits(object, WEAK_REF_TAG); // on fail current value of weakRef is stored to object
         }
     }
     ObjHeader* GetBaseObject() noexcept {
-        auto* header = weakReferenceOrBaseObject_.load();
+        assertNotCRT();
+        auto* header = std_support::atomic_ref{weakReferenceOrBaseObject_}.load();
         if (hasPointerBits(header, WEAK_REF_TAG)) {
             return regularWeakReferenceImplBaseObjectUnsafe(clearPointerBits(header, WEAK_REF_TAG));
         } else {
@@ -94,26 +85,43 @@ public:
         }
     }
 
+    int hashCode() {
+        assertUseCRT();
+        // CRT uses moving GC for ordinary objects and allocates ExtraObjects non-movable,
+        // so identity hashcode is calculated based on the fixed address.
+        // TODO: if a better-distributed hashcode is required, it should be stored in the ExtraObject,
+        //       e.g. in union with flags_, to avoid increasing the size of every object.
+        auto addr = reinterpret_cast<uintptr_t>(this);
+        return static_cast<int>(addr + (addr >> 32));
+    }
+
     ExtraObjectData() = default;
 
     // info must be equal to objHeader->type_info(), but it needs to be loaded in advance to avoid data races
-    explicit ExtraObjectData(ObjHeader* objHeader, const TypeInfo* info) noexcept :
-        typeInfo_(nullptr), weakReferenceOrBaseObject_(objHeader) {
+    explicit ExtraObjectData(ObjHeader* objHeader, const TypeInfo* info) noexcept : typeInfo_(nullptr) {
+        // Use `DirectRefAccessor` to ensure that this ExtraObj is placed in RSet if needed.
+        auto field = DirectRefAccessor{&weakReferenceOrBaseObject_, reinterpret_cast<ObjHeader*>(this)};
+        field.store(objHeader);
         std_support::atomic_ref{typeInfo_}.store(info, std::memory_order_release);
     }
     ~ExtraObjectData();
+
+    template <typename F>
+    void forEachRefField(F f) {
+        f(weakReferenceOrBaseObject_);
+    }
+
 private:
     // Must be first to match `TypeInfo` layout.
     const TypeInfo* typeInfo_;
 
     std::atomic<uint32_t> flags_ = 0;
-    std::atomic<uint32_t> hashcode = 0;
 
 #ifdef KONAN_OBJC_INTEROP
     std::atomic<void*> associatedObject_ = nullptr;
 #endif
 
-    std::atomic<ObjHeader*> weakReferenceOrBaseObject_;
+    ObjHeader* weakReferenceOrBaseObject_;
 };
 
 } // namespace mm

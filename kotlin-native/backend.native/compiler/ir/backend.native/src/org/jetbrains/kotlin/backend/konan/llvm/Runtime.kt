@@ -19,7 +19,7 @@ class Runtime(private val llvmContext: LLVMContextRef, bitcodeFile: String) {
     val calculatedLLVMTypes: MutableMap<IrType, LLVMTypeRef> = HashMap()
     val addedLLVMExternalFunctions: MutableMap<IrFunction, LlvmCallable> = HashMap()
 
-    private fun getStructTypeOrNull(name: String) =
+    private fun getStructTypeOrNull(name: String) =	
             LLVMGetTypeByName(llvmModule, "struct.$name")
                     ?: LLVMGetNamedGlobal(llvmModule, "touch$name")?.let(::LLVMGlobalGetValueType)
 
@@ -45,7 +45,6 @@ class Runtime(private val llvmContext: LLVMContextRef, bitcodeFile: String) {
     val objHeaderPtrType = pointerType(objHeaderType)
     val objHeaderPtrPtrType = pointerType(objHeaderType)
     val arrayHeaderType = getStructType("ArrayHeader")
-    val stringHeaderType = getStructType("StringHeader")
 
     val frameOverlayType = getStructType("FrameOverlay")
 
@@ -111,19 +110,14 @@ class Runtime(private val llvmContext: LLVMContextRef, bitcodeFile: String) {
     val blockLiteralType by lazy { getStructType("Block_literal_1") }
     val blockDescriptorType by lazy { getStructType("Block_descriptor_1") }
 
-    fun sizeOf(type: LLVMTypeRef) = LLVMABISizeOfType(targetData, type).toInt()
-    fun alignOf(type: LLVMTypeRef) = LLVMABIAlignmentOfType(targetData, type)
-    fun offsetOf(type: LLVMTypeRef, index: Int) = LLVMOffsetOfElement(targetData, type, index).toInt()
+    val pointerSize: Int by lazy {
+        LLVMABISizeOfType(targetData, objHeaderPtrType).toInt()
+    }
 
-    val pointerSize: Int by lazy { sizeOf(objHeaderPtrType) }
-    val pointerAlignment: Int by lazy { alignOf(objHeaderPtrType) }
-
-    val stringHeaderExtraSize: Int by lazy {
-        offsetOf(stringHeaderType, LLVMCountStructElementTypes(stringHeaderType) - 1) - sizeOf(arrayHeaderType)
+    val pointerAlignment: Int by lazy {
+        LLVMABIAlignmentOfType(targetData, objHeaderPtrType)
     }
 
     // Must match kObjectAlignment in runtime
     val objectAlignment = 8
-
-    val isBigEndian: Boolean by lazy { LLVMByteOrder(targetData) == LLVMByteOrdering.LLVMBigEndian }
 }

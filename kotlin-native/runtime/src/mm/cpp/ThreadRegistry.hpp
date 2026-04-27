@@ -27,8 +27,6 @@ public:
 
     Node* RegisterCurrentThread() noexcept;
 
-    Node* RegisterGCThread() noexcept;
-
     // `ThreadData` associated with `threadDataNode` cannot be used after this call.
     void Unregister(Node* threadDataNode) noexcept;
 
@@ -60,8 +58,6 @@ public:
             std::this_thread::yield();
         }
     }
-
-    void PublishAll() noexcept;
 
 private:
     friend class GlobalData;

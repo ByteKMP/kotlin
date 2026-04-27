@@ -146,7 +146,7 @@ void gc::ParallelMarkConcurrentSweep::PerformFullGC(int64_t epoch) noexcept {
     auto gcHandle = GCHandle::create(epoch);
 
     markDispatcher_.beginMarkingEpoch(gcHandle);
-    GCLogDebug(epoch, "Main GC requested marking in mutators 1");
+    GCLogDebug(epoch, "Main GC requested marking in mutators");
 
     stopTheWorld(gcHandle, "GC stop the world #1: mark");
 

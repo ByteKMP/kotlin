@@ -19,7 +19,6 @@ import org.jetbrains.ring.*
 import octoTest
 import org.jetbrains.benchmarksLauncher.*
 import kotlinx.cli.*
-import kotlin.time.Duration.Companion.microseconds
 
 class RingLauncher : Launcher() {
     override val baseBenchmarksSet =
@@ -265,14 +264,7 @@ class RingLauncher : Launcher() {
     }
 }
 
-@OptIn(kotlin.native.runtime.NativeRuntimeApi::class)
 fun main(args: Array<String>) {
-    kotlin.native.runtime.GC.minHeapBytes = 200 * 1024 * 1024;
-    kotlin.native.runtime.GC.targetHeapBytes = 200 * 1024 *1024;
-    kotlin.native.runtime.GC.targetHeapUtilization = 0.01;
-    kotlin.native.runtime.GC.heapTriggerCoefficient = 0.95;
-    val duration = (1000 * 1000 * 1000).microseconds;
-    kotlin.native.runtime.GC.regularGCInterval = duration;
     val launcher = RingLauncher()
     BenchmarksRunner.runBenchmarks(args, { arguments: BenchmarkArguments ->
         if (arguments is BaseBenchmarkArguments) {

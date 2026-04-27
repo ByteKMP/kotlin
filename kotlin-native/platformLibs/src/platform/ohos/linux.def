@@ -27,10 +27,9 @@ headers = aio.h byteswap.h cpio.h crypt.h \
 	sys/timeb.h sys/timerfd.h sys/timex.h \
 	sys/ttydefaults.h sys/types.h sys/ucontext.h sys/uio.h \
 	sys/un.h sys/user.h utime.h sys/utsname.h sys/vfs.h \
-	sys/vt.h sys/xattr.h
+	sys/vt.h sys/xattr.h linux/bpf.h
 
-headers.x64 = stdc-predef.h uchar.h sys/auxv.h sys/fanotify.h
-headers.arm64 = stdc-predef.h uchar.h sys/auxv.h sys/fanotify.h
+headers.x86-64 = sys/debugreg.h sys/reg.h sys/io.h sys/perm.h sys/kdaemon.h
 
 compilerOpts = -D_ANSI_SOURCE -D_POSIX_C_SOURCE=199309 -D_BSD_SOURCE -D_XOPEN_SOURCE=700
 depends = posix

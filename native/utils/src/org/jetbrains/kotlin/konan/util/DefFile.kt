@@ -150,17 +150,13 @@ private fun Properties.getSpaceSeparated(name: String): List<String> =
         this.getProperty(name)?.let { parseSpaceSeparatedArgs(it) } ?: emptyList()
 
 private fun parseDefFile(file: File?, substitutions: Map<String, String>): Triple<Properties, Properties, List<String>> {
-    return parseDefFile(file, substitutions, emptyMap())
-}
-
-private fun parseDefFile(file: File?, substitutions: Map<String, String>, replacement: Map<String, String>): Triple<Properties, Properties, List<String>> {
      val properties = Properties()
 
      if (file == null) {
          return Triple(properties, Properties(), emptyList())
      }
 
-     val lines = file.readLines().replaceVariables(replacement)
+     val lines = file.readLines()
 
      val separator = "---"
      val separatorIndex = lines.indexOf(separator)
@@ -196,17 +192,6 @@ private fun parseDefFile(file: File?, substitutions: Map<String, String>, replac
      substitute(properties, substitutions)
 
      return Triple(properties, manifestAddendProperties, headerLines)
-}
-
-private fun List<String>.replaceVariables(replacement: Map<String, String>): List<String> {
-    if (replacement.isEmpty()) return this
-    return map { line ->
-        var result = line
-        replacement.forEach { from, to ->
-            result = result.replace(from, to, false)
-        }
-        result
-    }
 }
 
 private fun Properties.duplicate() = Properties().apply { putAll(this@duplicate) }

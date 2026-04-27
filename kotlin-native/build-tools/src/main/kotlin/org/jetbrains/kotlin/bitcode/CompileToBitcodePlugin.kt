@@ -32,6 +32,7 @@ import org.jetbrains.kotlin.konan.target.PlatformManager
 import org.jetbrains.kotlin.konan.target.SanitizerKind
 import org.jetbrains.kotlin.konan.target.TargetDomainObjectContainer
 import org.jetbrains.kotlin.konan.target.TargetWithSanitizer
+import org.jetbrains.kotlin.konan.target.Architecture as TargetArchitecture
 import org.jetbrains.kotlin.konan.target.enabledTargets
 import org.jetbrains.kotlin.testing.native.GoogleTestExtension
 import org.jetbrains.kotlin.utils.capitalized
@@ -146,17 +147,35 @@ open class CompileToBitcodeExtension @Inject constructor(val project: Project) :
         project.executorsClasspathConfiguration()
     }
 
-    // TODO: These should be set by the plugin users.
-    private val DEFAULT_CPP_FLAGS = listOfNotNull(
-            "-gdwarf-2".takeIf { project.kotlinBuildProperties.getBoolean("kotlin.native.isNativeRuntimeDebugInfoEnabled", false) },
-            "-std=c++17",
-            "-Werror",
-            "-O2",
-            "-fno-aligned-allocation", // TODO: Remove when all targets support aligned allocation in C++ runtime.
-            "-Wall",
-            "-Wextra",
-            "-Wno-unused-parameter",  // False positives with polymorphic functions.
-    )
+    val isGcFastPathEnabled = project.kotlinBuildProperties.getBoolean("kotlin.native.gc_fastpath", false)
+
+    // decide flags related to gc fastpath
+    private fun getCppGcFastpathFlags(target: KonanTarget): List<String> {
+        return if (isGcFastPathEnabled) {
+            when (target.architecture) {
+                TargetArchitecture.ARM64, -> listOf("-ffixed-x28", "-DENABLE_GC_FASTPATH")
+                TargetArchitecture.ARM32, -> listOf("")
+                TargetArchitecture.X86, TargetArchitecture.X64 -> listOf("")
+                else -> listOf("")
+            }
+        } else {
+            listOf("")
+        }
+    }
+
+    private fun getDefaultCppFlags(target: KonanTarget): List<String> {
+        return getCppGcFastpathFlags(target) + listOfNotNull(
+                "-gdwarf-2".takeIf { project.kotlinBuildProperties.getBoolean("kotlin.native.isNativeRuntimeDebugInfoEnabled", false) },
+                "-std=c++17",
+                //"-Werror",
+                "-DNDEBUG", // This is required because crt header file corrupts ALWAYS_INLINE without NDEBUG
+                "-O2",
+                "-fno-aligned-allocation", // TODO: Remove when all targets support aligned allocation in C++ runtime.
+                "-Wall",
+                "-Wextra",
+                "-Wno-unused-parameter",  // False positives with polymorphic functions.
+        )
+    }
 
     private val allTestsTasks by lazy {
         val name = project.name.capitalized
@@ -241,6 +260,7 @@ open class CompileToBitcodeExtension @Inject constructor(val project: Project) :
                     SanitizerKind.ADDRESS -> listOf("-fsanitize=address")
                     SanitizerKind.THREAD -> listOf("-fsanitize=thread")
                 })
+
                 this.headersDirs.from(this@SourceSet.headersDirs)
                 this.inputFiles.from(this@SourceSet.inputFiles.dir)
                 this.inputFiles.setIncludes(this@SourceSet.inputFiles.includes)
@@ -260,7 +280,7 @@ open class CompileToBitcodeExtension @Inject constructor(val project: Project) :
                     val compileTask: TaskProvider<ClangFrontend> = this@apply
                     directory.set(compileTask.flatMap { it.workingDirectory })
                     files.setFrom(compileTask.map { it.inputFiles })
-                    arguments.set(compileTask.map { listOf(execClang.resolveExecutable(it.compiler.get())) + it.compilerFlags.get() + execClang.clangArgsForCppRuntime(target.name) })
+                    arguments.set(compileTask.map { listOf(execClang.resolveExecutable(target, it.compiler.get())) + it.compilerFlags.get() + execClang.clangArgsForCppRuntime(target.name) })
                     // Only the location of output file matters, compdb does not depend on the compilation result.
                     output.set(compileTask.flatMap { it.outputDirectory.locationOnly.map { it.asFile.absolutePath }})
                 }
@@ -284,6 +304,7 @@ open class CompileToBitcodeExtension @Inject constructor(val project: Project) :
                 this.description = "Link '${module.name}' bitcode files (${this@SourceSet.name} sources) into a single bitcode file for $_target"
                 this.inputFiles.from(compileTask)
                 this.outputFile.set(this@SourceSet.outputFile)
+                this.targetName.set(target.name)
                 this.arguments.set(module.linkerArgs)
                 val specs = this@SourceSet.onlyIf
                 val target = target
@@ -533,7 +554,7 @@ open class CompileToBitcodeExtension @Inject constructor(val project: Project) :
                     this.srcRoot.convention(project.layout.projectDirectory.dir("src/$name"))
                     this.headersDirs.from(this.srcRoot.dir("cpp"))
                     this.compiler.convention("clang++")
-                    this.compilerArgs.set(owner.DEFAULT_CPP_FLAGS)
+                    this.compilerArgs.set(owner.getDefaultCppFlags(_target.target))
                     this.compilerWorkingDirectory.set(project.layout.projectDirectory.dir("src"))
                 }
             }

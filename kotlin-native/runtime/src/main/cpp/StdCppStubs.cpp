@@ -37,7 +37,7 @@ RUNTIME_WEAK void __throw_length_error(const char* __s __attribute__((unused))) 
 
 }  // namespace std
 
-#endif // KONAN_LINUX || KONAN_WINDOWS || KONAN_OHOS
+#endif // KONAN_LINUX || KONAN_WINDOWS
 
 #if KONAN_LINUX || KONAN_OHOS
 

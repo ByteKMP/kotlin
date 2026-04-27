@@ -63,12 +63,6 @@ POSSIBILITY OF SUCH DAMAGE.  */
 #define unlikely(x) __builtin_expect(!!(x), 0)
 #endif
 
-#ifdef KONAN_OHOS
-#include "BacktraceExtend.h"
-#endif
-
-
-
 #if !defined(HAVE_DECL_STRNLEN) || !HAVE_DECL_STRNLEN
 
 /* If strnlen is not declared, provide our own version.  */
@@ -3981,19 +3975,6 @@ backtrace_uncompress_lzma (struct backtrace_state *state,
 			      uncompressed_size);
 }
 
-
-#ifdef KONAN_OHOS
-static const char*
-extractFilename(const char* filepath) {
-    if (!filepath) return NULL;
-
-    const char* lastSlash = strrchr(filepath, '/');
-    const char* filenameStart = lastSlash ? lastSlash + 1 : filepath;
-
-    return filenameStart;
-}
-#endif
-
 /* Add the backtrace data for one ELF file.  Returns 1 on success,
    0 on failure (in both cases descriptor is closed) or -1 if exe
    is non-zero and the ELF file is ET_DYN, which tells the caller that
@@ -4086,18 +4067,6 @@ elf_add (struct backtrace_state *state, const char *filename, int descriptor,
   debug_view_valid = 0;
   memset (&split_debug_view_valid[0], 0, sizeof split_debug_view_valid);
   opd = NULL;
-
-#ifdef KONAN_OHOS
-    if (Konan_GetBacktraceSymbolsCount() > 0) {
-        const char* soName = extractFilename(filename);
-        if(soName) {
-            int isInBackTraceSoWhiteList = Konan_IsBacktraceSymbol(soName);
-            if (!isInBackTraceSoWhiteList) {
-                return 1;
-            }
-        }
-    }
-#endif
 
   if (!elf_get_view (state, descriptor, memory, memory_size, 0, sizeof ehdr,
 		     error_callback, data, &ehdr_view))

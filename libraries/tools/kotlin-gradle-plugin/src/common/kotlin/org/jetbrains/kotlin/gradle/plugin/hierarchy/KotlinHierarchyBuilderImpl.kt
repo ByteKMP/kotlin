@@ -277,12 +277,13 @@ private class KotlinHierarchyBuilderImpl(
     @Deprecated(REMOVED_TARGET_MESSAGE, level = DeprecationLevel.ERROR)
     override fun withLinuxMipsel32() = Unit
 
-    @Deprecated(REMOVED_TARGET_MESSAGE, level = DeprecationLevel.ERROR)
-    override fun withWasm32() = Unit
 
     override fun withOhosArm64() = withTargets {
         it is KotlinNativeTarget && it.konanTarget == KonanTarget.OHOS_ARM64
     }
+
+    @Deprecated(REMOVED_TARGET_MESSAGE, level = DeprecationLevel.ERROR)
+    override fun withWasm32() = Unit
 
     override fun toString(): String {
         return "KotlinHierarchyBuilder($node)"

@@ -118,4 +118,5 @@ internal class CAdapterCodegen(
 
     // Abstraction leak for slot :(.
     private val kGetObjectFuncType = LlvmFunctionSignature(codegen.kObjHeaderPtrReturnType, listOf(LlvmParamType(codegen.kObjHeaderPtrPtr)))
+    // private val kGetObjectFuncType = LlvmFunctionSignature(codegen.kObjHeaderPtrReturnType, listOf(LlvmParamType(codegen.kObjHeaderRefPtr)))
 }

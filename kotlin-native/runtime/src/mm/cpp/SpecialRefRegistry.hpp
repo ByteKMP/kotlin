@@ -110,10 +110,6 @@ class SpecialRefRegistry : private Pinned {
             return objAtomic().load(std::memory_order_relaxed);
         }
 
-        NO_INLINE void setRef(ObjHeader* object) noexcept {
-            objAtomic().store(object, std::memory_order_relaxed);
-        }
-
         OBJ_GETTER0(tryRef) noexcept {
             AssertThreadState(ThreadState::kRunnable);
             RETURN_RESULT_OF(mm::weakRefReadBarrier, objAtomic());
@@ -162,7 +158,7 @@ class SpecialRefRegistry : private Pinned {
                 // It's potentially a removal from global root set.
                 // The CMS GC scans global root set concurrently.
                 // Notify GC about the removal.
-                gc::beforeHeapRefUpdate(mm::DirectRefAccessor(obj_), nullptr, true);
+                gc::beforeHeapRefUpdate(mm::DirectRefAccessor(&obj_), nullptr, true);
             }
         }
 
@@ -185,6 +181,11 @@ class SpecialRefRegistry : private Pinned {
         // TODO: Try to handle it atomically only when the GC is in progress.
         std_support::atomic_ref<ObjHeader*> objAtomic() noexcept  { return std_support::atomic_ref{obj_}; }
         std_support::atomic_ref<ObjHeader* const> objAtomic() const noexcept { return std_support::atomic_ref{obj_}; }
+        // For CRT: will only be used under STW context otherwise it not thread-safe.
+        ObjHeader*& getObjRef() noexcept {
+            return obj_;
+        }
+
         ObjHeader* obj_;
 
         // Only ever updated using relaxed memory ordering. Any synchronization
@@ -241,9 +242,8 @@ public:
             return node_->objAtomic().load(std::memory_order_relaxed);
         }
 
-        void setNewObj(ObjHeader* newObj) {
-            //gc root目前会暂停线程，不用多线程处理
-            node_->obj_ = newObj;
+        ObjHeader*& operator*() noexcept {
+            return node_->getObjRef();
         }
 
         RootsIterator& operator++() noexcept {

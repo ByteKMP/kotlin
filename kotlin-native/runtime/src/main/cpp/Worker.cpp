@@ -34,6 +34,7 @@
 #include "Types.h"
 #include "Worker.h"
 #include "objc_support/AutoreleasePool.hpp"
+#include "StackTrace.hpp"
 
 using namespace kotlin;
 
@@ -604,7 +605,6 @@ class State {
               terminating_native_workers_.erase(worker.first);
           }
       }
-
       ThreadStateGuard guard(ThreadState::kNative);
       for (auto worker : workersToWait) {
           pthread_join(worker.second, nullptr);
@@ -879,6 +879,7 @@ Worker::~Worker() {
 namespace {
 
 void* workerRoutine(void* argument) {
+  common::CallToFFixedX28 g{};
   Worker* worker = reinterpret_cast<Worker*>(argument);
 
   // Kotlin_initRuntimeIfNeeded calls WorkerInit that needs
@@ -890,7 +891,6 @@ void* workerRoutine(void* argument) {
   // destructors running will be spent in the native state. `Kotlin_deinitRuntimeCallback` ensures
   // that runtime deinitialization switches back to the runnable state.
   kotlin::ThreadStateGuard guard(worker->memoryState(), ThreadState::kRunnable);
-
   do {
     if (worker->processQueueElement(true) == JOB_TERMINATE) break;
   } while (true);
@@ -1012,6 +1012,7 @@ bool Worker::park(KLong timeoutMicroseconds, bool process) {
   return processQueueElement(false) >= JOB_REGULAR;
 }
 
+// uint64_t* g_processQueueElementFP = nullptr;
 JobKind Worker::processQueueElement(bool blocking) {
   GC_CollectorCallback(this);
   if (terminated_) return JOB_TERMINATE;
@@ -1064,7 +1065,9 @@ JobKind Worker::processQueueElement(bool blocking) {
           objc_support::AutoreleasePool autoreleasePool;
           {
               CurrentFrameGuard guard;
+              SaveStackFrameR2KWorkerJob();
               job.regularJob.function(argument, resultHolder.slot());
+              RestoreStackFrameR2KWorkerJob();
           }
           argumentHolder.clear();
           // Transfer the result.
@@ -1092,7 +1095,6 @@ JobKind Worker::processQueueElement(bool blocking) {
 }
 
 extern "C" {
-
 KInt Kotlin_Worker_startInternal(KBoolean errorReporting, KRef customName) {
     return startWorker(errorReporting ? workerExceptionHandling() : WorkerExceptionHandling::kIgnore, customName);
 }

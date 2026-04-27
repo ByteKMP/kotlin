@@ -89,11 +89,11 @@ inline T PrimitiveArrayGet(KConstRef thiz, KInt index) {
 }
 
 template<bool BoundsCheck = true>
-ALWAYS_INLINE const KRef* Kotlin_Array_get_value(KConstRef thiz, KInt index) {
-  const ArrayHeader* array = thiz->array();
-  if (BoundsCheck)
+ALWAYS_INLINE KRef Kotlin_Array_get_value(KConstRef thiz, KInt index) {
+  ArrayHeader* array = const_cast<ArrayHeader*>(thiz->array());
+  if (BoundsCheck) 
     boundsCheck(array, index);
-  return ArrayAddressOfElementAt(array, index);
+  return ReadHeapRef(ArrayAddressOfElementAt(array, index), array->obj());
 }
 
 template<bool BoundsCheck = true>
@@ -102,7 +102,7 @@ ALWAYS_INLINE void Kotlin_Array_set_value(KRef thiz, KInt index, KConstRef value
   if (BoundsCheck)
     boundsCheck(array, index);
   mutabilityCheck(thiz);
-  UpdateHeapRef(ArrayAddressOfElementAt(array, index), value);
+  UpdateHeapRef(ArrayAddressOfElementAt(array, index), value, array->obj());
 }
 
 template<bool BoundsCheck = true>
@@ -133,11 +133,11 @@ extern const ObjHeader theEmptyArray;
 
 // Array.kt
 ALWAYS_INLINE OBJ_GETTER(Kotlin_Array_get, KConstRef thiz, KInt index) {
-  RETURN_OBJ(*Kotlin_Array_get_value(thiz, index));
+  RETURN_OBJ(Kotlin_Array_get_value(thiz, index));
 }
 
 ALWAYS_INLINE OBJ_GETTER(Kotlin_Array_get_without_BoundCheck, KConstRef thiz, KInt index){
-  RETURN_OBJ(*Kotlin_Array_get_value<false>(thiz, index));
+  RETURN_OBJ(Kotlin_Array_get_value<false>(thiz, index));
 }
 
 ALWAYS_INLINE void Kotlin_Array_set(KRef thiz, KInt index, KConstRef value) {
@@ -153,18 +153,21 @@ ALWAYS_INLINE KInt Kotlin_Array_getArrayLength(KConstRef thiz) {
   return array->count_;
 }
 
+// TODO: Add regression test for missing write barrier fix in Array.fill()
 void Kotlin_Array_fillImpl(KRef thiz, KInt fromIndex, KInt toIndex, KRef value) {
   ArrayHeader* array = thiz->array();
   checkRangeIndexes(fromIndex, toIndex, array->count_);
   mutabilityCheck(thiz);
   for (KInt index = fromIndex; index < toIndex; ++index) {
-    UpdateHeapRef(ArrayAddressOfElementAt(array, index), value);
+    UpdateHeapRef(ArrayAddressOfElementAt(array, index), value, array->obj());
   }
 }
 
+// TODO: xiaowen: Utilize GCPhase to enable fastpath here
 void Kotlin_Array_copyImpl(KConstRef thiz, KInt fromIndex,
                            KRef destination, KInt toIndex, KInt count) {
-  const ArrayHeader* array = thiz->array();
+  // CRT readbarrier requires a non-const header TODO: rework the barrier?
+  ArrayHeader* array = const_cast<ArrayHeader*>(thiz->array());
   ArrayHeader* destinationArray = destination->array();
   if (count < 0 ||
       fromIndex < 0 || static_cast<uint32_t>(count) + fromIndex > array->count_ ||
@@ -179,12 +182,14 @@ void Kotlin_Array_copyImpl(KConstRef thiz, KInt fromIndex,
     if (fromIndex >= toIndex) {
       for (int index = 0; index < count; index++) {
         UpdateHeapRef(ArrayAddressOfElementAt(destinationArray, toIndex + index),
-                        *ArrayAddressOfElementAt(array, fromIndex + index));
+                ReadHeapRef(ArrayAddressOfElementAt(array, fromIndex + index), array->obj()),
+                destinationArray->obj());
       }
     } else {
       for (int index = count - 1; index >= 0; index--) {
         UpdateHeapRef(ArrayAddressOfElementAt(destinationArray, toIndex + index),
-                        *ArrayAddressOfElementAt(array, fromIndex + index));
+                        ReadHeapRef(ArrayAddressOfElementAt(array, fromIndex + index), array->obj()),
+                        destinationArray->obj());
       }
     }
   }
@@ -775,6 +780,10 @@ ALWAYS_INLINE KNativePtr Kotlin_Arrays_getCharArrayAddressOfElement (KRef thiz, 
   boundsCheck(array, index);
 
   return CharArrayAddressOfElementAt(array, index);
+}
+
+ALWAYS_INLINE KNativePtr Kotlin_Arrays_getStringAddressOfElement (KRef thiz, KInt index) {
+  return Kotlin_Arrays_getCharArrayAddressOfElement(thiz, index);
 }
 
 ALWAYS_INLINE KNativePtr Kotlin_Arrays_getShortArrayAddressOfElement(KRef thiz, KInt index) {

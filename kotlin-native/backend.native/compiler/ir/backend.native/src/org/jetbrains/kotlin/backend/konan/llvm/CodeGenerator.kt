@@ -8,10 +8,8 @@ package org.jetbrains.kotlin.backend.konan.llvm
 
 import kotlinx.cinterop.*
 import llvm.*
+import org.jetbrains.kotlin.backend.konan.*
 import org.jetbrains.kotlin.backend.konan.MemoryModel
-import org.jetbrains.kotlin.backend.konan.NativeGenerationState
-import org.jetbrains.kotlin.backend.konan.RuntimeNames
-import org.jetbrains.kotlin.backend.konan.binaryTypeIsReference
 import org.jetbrains.kotlin.backend.konan.cgen.CBridgeOrigin
 import org.jetbrains.kotlin.backend.konan.ir.ClassGlobalHierarchyInfo
 import org.jetbrains.kotlin.backend.konan.ir.isAny
@@ -24,7 +22,6 @@ import org.jetbrains.kotlin.ir.objcinterop.*
 import org.jetbrains.kotlin.ir.util.*
 import org.jetbrains.kotlin.konan.ForeignExceptionMode
 import org.jetbrains.kotlin.konan.target.CompilerOutputKind
-
 
 internal class CodeGenerator(override val generationState: NativeGenerationState) : ContextUtils {
     fun addFunction(proto: LlvmFunctionProto): LlvmCallable =
@@ -41,8 +38,11 @@ internal class CodeGenerator(override val generationState: NativeGenerationState
     val intPtrType = LLVMIntPtrTypeInContext(llvm.llvmContext, llvmTargetData)!!
     internal val immOneIntPtrType = LLVMConstInt(intPtrType, 1, 1)!!
     internal val immThreeIntPtrType = LLVMConstInt(intPtrType, 3, 1)!!
-    // Keep in sync with OBJECT_TAG_MASK in C++.
-    internal val immTypeInfoMask = LLVMConstNot(LLVMConstInt(intPtrType, 3, 0)!!)!!
+    // TODO: For CRT we require to clear the language bit as well
+    // TODO: check in CMS
+    // This could leads to differences if we would like to enable switch between CRT and CMS
+    // internal val immTypeInfoMask = LLVMConstNot(LLVMConstInt(intPtrType, 3, 0)!!)!!
+    internal val immTypeInfoMask = llvm.int64(0x0000fffffffffffc)
 
     //-------------------------------------------------------------------------//
 
@@ -81,9 +81,10 @@ internal sealed class ExceptionHandler {
             functionGenerationContext: FunctionGenerationContext,
             kotlinException: LLVMValueRef
     ): Unit = with(functionGenerationContext) {
+        val typeInfoOrMetaPtrRaw = bitcast(pointerType(codegen.intPtrType), kotlinException)
         call(
                 llvm.throwExceptionFunction,
-                listOf(kotlinException),
+                listOf(typeInfoOrMetaPtrRaw),
                 Lifetime.IRRELEVANT,
                 this@ExceptionHandler
         )
@@ -265,8 +266,7 @@ internal object VirtualTablesLookup {
     }
 
     fun FunctionGenerationContext.getVirtualImpl(receiver: LLVMValueRef, irFunction: IrSimpleFunction): LlvmCallable {
-        assert(LLVMTypeOf(receiver) == codegen.kObjHeaderPtr)
-
+        assert(LLVMTypeOf(receiver) == codegen.kObjHeaderRef)
         val typeInfoPtr: LLVMValueRef = if (irFunction.getObjCMethodInfo() != null)
             call(llvm.getObjCKotlinTypeInfo, listOf(receiver))
         else
@@ -409,7 +409,7 @@ internal class StackLocalsManagerImpl(
     fun isEmpty() = stackLocals.isEmpty()
 
     private fun FunctionGenerationContext.createRootSetSlot() =
-            if (context.memoryModel == MemoryModel.EXPERIMENTAL) alloca(kObjHeaderPtr, true) else null
+            if (context.memoryModel == MemoryModel.EXPERIMENTAL) alloca(kObjHeaderRef, true) else null
 
     override fun alloc(irClass: IrClass): LLVMValueRef = with(functionGenerationContext) {
         val classInfo = llvmDeclarations.forClass(irClass)
@@ -455,7 +455,7 @@ internal class StackLocalsManagerImpl(
 
     // TODO: find better place?
     private val arrayToElementType = mapOf(
-            symbols.array to functionGenerationContext.kObjHeaderPtr,
+            symbols.array to functionGenerationContext.kObjHeaderRef,
             symbols.byteArray to llvm.int8Type,
             symbols.charArray to llvm.int16Type,
             symbols.string to llvm.int16Type,
@@ -519,9 +519,9 @@ internal class StackLocalsManagerImpl(
                 if (fieldSymbol.owner.type.binaryTypeIsReference()) {
                     val fieldPtr = structGep(type, stackLocal.stackAllocationPtr, fieldIndex, "")
                     if (refsOnly)
-                        storeHeapRef(kNullObjHeaderPtr, fieldPtr)
+                        storeHeapRef(kNullObjHeaderRef, fieldPtr, stackLocal.stackAllocationPtr)
                     else
-                        call(llvm.zeroHeapRefFunction, listOf(fieldPtr))
+                        call(llvm.zeroHeapRefFunction, listOf(fieldPtr, stackLocal.stackAllocationPtr))
                 }
             }
 
@@ -535,7 +535,7 @@ internal class StackLocalsManagerImpl(
             }
         }
         if (stackLocal.gcRootSetSlot != null) {
-            storeStackRef(kNullObjHeaderPtr, stackLocal.gcRootSetSlot)
+            storeStackRef(kNullObjHeaderRef, stackLocal.gcRootSetSlot)
         }
     }
 
@@ -617,12 +617,15 @@ internal abstract class FunctionGenerationContext(
     private val entryBb = basicBlockInFunction("entry", startLocation)
     protected val cleanupLandingpad = basicBlockInFunction("cleanup_landingpad", endLocation)
 
+    private var isCleanupLandingpadUsed = false
+
     // Functions that can be exported and called not only from Kotlin code should have cleanup_landingpad and `LeaveFrame`
     // because there is no guarantee of catching Kotlin exception in Kotlin code.
     protected open val needCleanupLandingpadAndLeaveFrame: Boolean
         get() = irFunction?.annotations?.hasAnnotation(RuntimeNames.exportForCppRuntime) == true ||     // Exported to foreign code
+                irFunction?.annotations?.hasAnnotation(KonanFqNames.gcUnsafeCall) == true ||           // Has K2X frame
                 (!stackLocalsManager.isEmpty() && context.memoryModel != MemoryModel.EXPERIMENTAL) ||
-                switchToRunnable
+                switchToRunnable || isCleanupLandingpadUsed
 
     private var setCurrentFrameIsCalled: Boolean = false
 
@@ -683,7 +686,7 @@ internal abstract class FunctionGenerationContext(
     fun alloca(type: LLVMTypeRef?, isObjectType: Boolean, name: String = "", variableLocation: VariableDebugLocation? = null): LLVMValueRef {
         if (isObjectType) {
             appendingTo(localsInitBb) {
-                val slotAddress = gep(type!!, slotsPhi!!, llvm.int32(slotCount), name)
+                val slotAddress = gep(llvm.kObjHeaderRef, slotsPhi!!, llvm.int32(slotCount), name)
                 variableLocation?.let {
                     slotToVariableLocation[slotCount] = it
                 }
@@ -722,7 +725,25 @@ internal abstract class FunctionGenerationContext(
     fun load(type: LLVMTypeRef, address: LLVMValueRef, name: String = "",
              memoryOrder: LLVMAtomicOrdering? = null, alignment: Int? = null
     ): LLVMValueRef {
+        val tyName = llvmtype2string(type)
+        val addressTy = LLVMTypeOf(address)
+        val addrTyName = llvmtype2string(addressTy)
+        if (tyName.contains("%struct.ObjHeader addrspace(1)*") &&
+            addrTyName.contains("%struct.ObjHeader**")) {
+        //    println("Output in load0")
+        //    println("tyName: ${tyName}")
+        //    println("addrTyName: ${addrTyName}")
+        }
         return applyMemoryOrderAndAlignment(LLVMBuildLoad2(builder, type, address, name)!!, memoryOrder, alignment)
+    }
+
+    fun loadFromCMC(address: LLVMValueRef, thisPtr: LLVMValueRef, memoryOrder: LLVMAtomicOrdering?) : LLVMValueRef {
+        val result = if (memoryOrder == LLVMAtomicOrdering.LLVMAtomicOrderingSequentiallyConsistent) {
+            call(llvm.readVolatileHeapRefFunction, listOf(address, thisPtr))
+        } else {
+            call(llvm.readHeapRefFunction, listOf(address, thisPtr))
+        }
+        return result
     }
 
     fun loadSlot(
@@ -733,35 +754,95 @@ internal abstract class FunctionGenerationContext(
             resultSlot: LLVMValueRef? = null,
             name: String = "",
             memoryOrder: LLVMAtomicOrdering? = null,
-            alignment: Int? = null
+            alignment: Int? = null,
+            thisPtr: LLVMValueRef = codegen.kNullObjHeaderPtr
     ): LLVMValueRef {
-        val value = LLVMBuildLoad2(builder, type, address, name)!!
-        memoryOrder?.let { LLVMSetOrdering(value, it) }
-        alignment?.let { LLVMSetAlignment(value, it) }
-        if (isObjectType && isVar) {
-            val slot = resultSlot ?: alloca(type, isObjectType, variableLocation = null)
-            storeStackRef(value, slot)
+        val isObjectField = isObjectType && thisPtr != codegen.kNullObjHeaderPtr
+
+        val tyName = llvmtype2string(type)
+        val addressTy = LLVMTypeOf(address)!!
+        val addrTyName = llvmtype2string(addressTy)
+        if (tyName.contains("%struct.ObjHeader addrspace(1)*") &&
+            addrTyName.contains("%struct.ObjHeader**")) {
+        //    println("Output in load1")
+        //    println("tyName: ${tyName}")
+        //    println("addrTyName: ${addrTyName}")
         }
-        return value
+
+        // 需要新增一个cast.
+        // 1. 判断是否是二级指针
+        val tyLayCount = GetLayOutOfPointer(addressTy, 0)
+        if (tyLayCount == 2) {
+            // 2. 判断内部指针和type类型是否匹配. -> 如果不匹配，就需要做一次类型转换.
+            val elementTy = LLVMGetElementType(addressTy)!!
+            val typeAddrSpace = LLVMGetPointerAddressSpace(type)
+            val elementAddrSpace = LLVMGetPointerAddressSpace(elementTy)
+            if (typeAddrSpace != elementAddrSpace) {
+               // // 需要做类型转换.
+               // // 取一层
+               // var innerAddress = LLVMBuildLoad(builder, address, "") ?: error("Load inner ptr failed")
+               // // 对内层多addrspacecast
+               // innerAddress = LLVMBuildAddrSpaceCast(builder, innerAddress, type, "") ?: error("AddressSpaceCast inner failed")
+               // // 重建二级指针
+               // val tempOuterPtr = LLVMBuildAlloca(builder, type, "")
+              //  LLVMBuildStore(builder, innerAddress, tempOuterPtr)
+                val targetTy = LLVMPointerType(type, 0)
+                val tempOuterPtr = LLVMBuildBitCast(builder, address, targetTy, "")!!
+
+                return if (isObjectField) {
+                    loadFromCMC(tempOuterPtr, thisPtr, memoryOrder)
+                } else {
+                    val value = LLVMBuildLoad2(builder, type, tempOuterPtr, name)!!
+                    memoryOrder?.let { LLVMSetOrdering(value, it) }
+                    alignment?.let { LLVMSetAlignment(value, it) }
+                    return value;
+                }
+            }
+        }
+
+        // 这里的逻辑不对，address的指针层级会比type多一层.
+        // val newAddress = CheckFuncParamType(type, address, 2025)
+        return if (isObjectField) {
+            loadFromCMC(address, thisPtr, memoryOrder)
+        } else {
+            val value = LLVMBuildLoad2(builder, type, address, name)!!
+            memoryOrder?.let { LLVMSetOrdering(value, it) }
+            alignment?.let { LLVMSetAlignment(value, it) }
+            return value;
+        }
     }
 
     fun store(value: LLVMValueRef, ptr: LLVMValueRef, memoryOrder: LLVMAtomicOrdering? = null, alignment: Int? = null) {
-        val store = LLVMBuildStore(builder, value, ptr)
+       // println("Output in store")
+       // println("value : ${llvm2string(value)}")
+       // println("ptr: ${llvm2string(ptr)}")
+
+        // 1. 要先获取ptr的内部指针
+        val ptrType = LLVMTypeOf(ptr)
+        val elementType = LLVMGetElementType(ptrType)!!
+        // 2. 判断value和ptr的element
+        val newVal = CheckFuncParamType(elementType, value, 0)
+
+        // val store = LLVMBuildStore(builder, value, ptr)
+        val store = LLVMBuildStore(builder, newVal, ptr)
+        // println("newval : ${llvm2string(newVal)}")
+        // println("Finish Output in store")
         memoryOrder?.let { LLVMSetOrdering(store, it) }
         alignment?.let { LLVMSetAlignment(store, it) }
     }
 
-    fun storeHeapRef(value: LLVMValueRef, ptr: LLVMValueRef) {
-        updateRef(value, ptr, onStack = false)
+    fun storeHeapRef(value: LLVMValueRef, ptr: LLVMValueRef, thisPtr: LLVMValueRef = codegen.kNullObjHeaderPtr) {
+        updateRef(value, ptr, onStack = false, thisPtr = thisPtr)
     }
 
     fun storeStackRef(value: LLVMValueRef, ptr: LLVMValueRef) {
         updateRef(value, ptr, onStack = true)
     }
 
-    fun storeAny(value: LLVMValueRef, ptr: LLVMValueRef, isObjectRef: Boolean, onStack: Boolean, isVolatile: Boolean = false, alignment: Int? = null) {
+    fun storeAny(value: LLVMValueRef, ptr: LLVMValueRef, isObjectRef: Boolean,
+        onStack: Boolean, isVolatile: Boolean = false, alignment: Int? = null, thisPtr: LLVMValueRef = codegen.kNullObjHeaderPtr) {
         when {
-            isObjectRef -> updateRef(value, ptr, onStack, isVolatile, alignment)
+            isObjectRef -> updateRef(value, ptr, onStack, isVolatile, alignment, thisPtr = thisPtr)
             else -> store(value, ptr, if (isVolatile) LLVMAtomicOrdering.LLVMAtomicOrderingSequentiallyConsistent else null, alignment)
         }
     }
@@ -773,25 +854,28 @@ internal abstract class FunctionGenerationContext(
 
     private fun updateReturnRef(value: LLVMValueRef, address: LLVMValueRef) {
         if (context.memoryModel == MemoryModel.STRICT)
-            store(value, address)
+           store(value, address)
         else
             call(llvm.updateReturnRefFunction, listOf(address, value))
     }
 
     private fun updateRef(value: LLVMValueRef, address: LLVMValueRef, onStack: Boolean,
-                          isVolatile: Boolean = false, alignment: Int? = null) {
+                          isVolatile: Boolean = false, alignment: Int? = null, thisPtr: LLVMValueRef = codegen.kNullObjHeaderPtr) {
         require(alignment == null || alignment % runtime.pointerAlignment == 0)
         if (onStack) {
             require(!isVolatile) { "Stack ref update can't be volatile"}
             if (context.memoryModel == MemoryModel.STRICT)
                 store(value, address)
-            else
+            else {
                 call(llvm.updateStackRefFunction, listOf(address, value))
+                //val typeInfoOrMetaPtrRaw = bitcast(pointerType(codegen.intPtrType), value)
+                //call(llvm.updateStackRefFunction, listOf(address, typeInfoOrMetaPtrRaw))
+            }
         } else {
             if (isVolatile && context.memoryModel == MemoryModel.EXPERIMENTAL) {
-                call(llvm.UpdateVolatileHeapRef, listOf(address, value))
+                call(llvm.UpdateVolatileHeapRef, listOf(address, value, thisPtr))
             } else {
-                call(llvm.updateHeapRefFunction, listOf(address, value))
+                call(llvm.updateHeapRefFunction, listOf(address, value, thisPtr))
             }
         }
     }
@@ -817,6 +901,92 @@ internal abstract class FunctionGenerationContext(
         }
     }
 
+    fun saveStackFrameR2KExportForCppRuntime() {
+        call(llvm.saveStackFrameR2KExportForCppRuntime, listOf())
+    }
+
+    fun restoreStackFrameN2KNativeToKotlin() {
+        call(llvm.restoreStackFrameN2KNativeToKotlin, listOf())
+    }
+
+    fun saveStackFrameR2KInitGlobals() {
+        call(llvm.saveStackFrameR2KInitGlobals, listOf())
+    }
+
+    fun restoreStackFrameR2KInitGlobals() {
+        call(llvm.restoreStackFrameR2KInitGlobals, listOf())
+    }
+
+    fun saveStackFrameK2RK2X() {
+        call(llvm.saveStackFrameK2RK2X, listOf())
+    }
+
+    fun restoreStackFrameK2RK2X() {
+        call(llvm.restoreStackFrameK2RK2X, listOf())
+    }
+
+    fun saveStackFrameK2NNativeState() {
+        call(llvm.saveStackFrameK2NNativeState, listOf())
+    }
+
+    fun restoreStackFrameK2NNativeState() {
+        call(llvm.restoreStackFrameK2NNativeState, listOf())
+    }
+
+    // Create a new landingpad to do restoreThreadLastKotlinFrame2 and then delegate to outerHandler.
+    // New landingpad (restore_frame_lp) is shown below:
+    /*
+        restore_frame_lp:
+            %lp = landingpad
+            %exRecord = extractvalue %lp, 0
+            %rawPtr = call cxaBeginCatch(%exRecord)
+            call restoreThreadLastKotlinFrame2
+            invoke void @__cxa_rethrow()
+            to label %unreachable unwind label %original_unwind
+
+        unreachable:
+            unreachable
+    */
+    fun createExceptionHandlerWithConditionalExtraAction(
+            outerHandler: ExceptionHandler,
+            extraActionBuilder : (LLVMValueRef) -> Unit
+    ): ExceptionHandler {
+        if (outerHandler is ExceptionHandler.None) {
+            return outerHandler
+        }
+
+        val lpBlock = basicBlockInFunction("restore_frame_lp", position()?.start)
+
+        appendingTo(lpBlock) {
+            val landingpad = gxxLandingpad(1, switchThreadState = false, setCurrentFrame = false)
+            LLVMAddClause(landingpad, LLVMConstNull(llvm.int8PtrType))
+            val exceptionRecord = extractValue(landingpad, 0)
+            val exceptionRawPtr = call(llvm.cxaBeginCatchFunction, listOf(exceptionRecord))
+
+            extraActionBuilder(exceptionRawPtr)
+
+            val unwind = when (outerHandler) {
+                is ExceptionHandler.Local -> outerHandler.unwind
+                ExceptionHandler.Caller -> cleanupLandingpad
+                else -> error("Unexpected ExceptionHandler: $outerHandler")
+            }
+            val unreachableBlock = basicBlock("unreachable", position()?.end)
+            appendingTo(unreachableBlock) {
+                unreachable()
+            }
+            val result = llvm.cxaRethrowFunction.buildInvoke(builder, listOf(), unreachableBlock, unwind)
+            if (outerHandler == ExceptionHandler.Caller) {
+                isCleanupLandingpadUsed = true
+                invokeInstructions.add(0, FunctionInvokeInformation(result, llvm.cxaRethrowFunction, listOf(), unreachableBlock))
+            }
+        }
+
+        return object : ExceptionHandler.Local() {
+            override val unwind: LLVMBasicBlockRef
+                get() = lpBlock
+        }
+    }
+
     fun memset(pointer: LLVMValueRef, value: Byte, size: Int, isVolatile: Boolean = false) =
             call(llvm.memsetFunction,
                     listOf(pointer,
@@ -830,13 +1000,46 @@ internal abstract class FunctionGenerationContext(
              verbatim: Boolean = false,
              resultSlot: LLVMValueRef? = null,
     ): LLVMValueRef {
+        var newargs = args.toMutableList()
+
+        val num = llvmCallable.numParams
+        val name = llvmCallable.name
+        val size = args.size
+
+        if (name != "" && name != "objc_msgSend") {
+            for (i in 0 until size) {
+                val param = llvmCallable.param(i)
+                val paramType = LLVMTypeOf(param)!!
+                val paramTypeKind = LLVMGetTypeKind(paramType)
+
+                val arg = args[i]
+                val argType = LLVMTypeOf(arg)
+                val argTypeKind = LLVMGetTypeKind(argType)
+//                println("Output argType & paramType:")
+
+//                println("argType: ${llvmtype2string(argType)}")
+//                println("paramType: ${llvmtype2string(paramType)}")
+
+//                println("Finish output")
+
+                val processedArg = CheckFuncParamType(paramType, arg, i)
+
+            newargs[i] = processedArg
+            }
+        }
+//        println("call name = $name num = $num size = $size end")
+
+ //       if (name != null && name.contains("Kotlin_ObjCExport_AllocInstanceWithAssociatedObject")) {
+ //           println("call name = $name num = $num new args size = ${newargs.size} start")
+ //       }
+
         val callArgs = if (verbatim || !llvmCallable.returnsObjectType) {
-            args
+            newargs
         } else {
             // If function returns an object - create slot for the returned value or give local arena.
             // This allows appropriate rootset accounting by just looking at the stack slots,
             // along with ability to allocate in appropriate arena.
-            val realResultSlot = resultSlot ?: when (resultLifetime.slotType) {
+            var realResultSlot = resultSlot ?: when (resultLifetime.slotType) {
                 SlotType.STACK -> {
                     localAllocs++
                     // Case of local call. Use memory allocated on stack.
@@ -854,10 +1057,98 @@ internal abstract class FunctionGenerationContext(
 
                 else -> throw Error("Incorrect slot type: ${resultLifetime.slotType}")
             }
-            args + realResultSlot
+            val tmpType = LLVMTypeOf(llvmCallable.param(num - 1))!!
+            realResultSlot = CheckFuncParamType(tmpType, realResultSlot, 0)
+            newargs + realResultSlot
         }
+    //    if (name != null && name.contains("Kotlin_ObjCExport_AllocInstanceWithAssociatedObject")) {
+    //        ("call name = $name num = $num call args size = ${callArgs.size} start")
+    //    }
         return callRaw(llvmCallable, callArgs, exceptionHandler)
     }
+
+private fun CheckFuncParamType(paramType : LLVMTypeRef, arg : LLVMValueRef, i : Int): LLVMValueRef {
+    val paramTypeKind = LLVMGetTypeKind(paramType)
+    val argType = LLVMTypeOf(arg)!!
+
+//    println("Raw type:********************************")
+//    println("paramType: ${llvmtype2string(paramType)}")
+//    println("argType: ${llvmtype2string(argType)}")
+
+    // 获取得到paramType和argType的层级：区分是二级指针，还是一级指针.
+    val paramLayOut = GetLayOutOfPointer(paramType, 0)
+    val argLayOut = GetLayOutOfPointer(argType, 0)
+
+    if (paramLayOut != argLayOut) {
+        throw RuntimeException("The pointer levels of the arg's type and paramType do not match.")
+    }
+    var processedArg = arg
+
+    // 1. 处理外层指针的地址空间不匹配的问题
+    val paramOuterAddrSpace = LLVMGetPointerAddressSpace(paramType)
+    val processedOuterType = LLVMTypeOf(processedArg)!!
+    val processedOuterAddrSpace = LLVMGetPointerAddressSpace(processedOuterType)
+    if (paramOuterAddrSpace != processedOuterAddrSpace) {
+//        println("Begin addrcast outer: ${llvmtype2string(LLVMTypeOf(processedArg)!!)}")
+        val argInnerType = LLVMGetElementType(argType)!!
+        val targetType = LLVMPointerType(argInnerType, paramOuterAddrSpace)!!
+        processedArg = LLVMBuildAddrSpaceCast(builder, processedArg, targetType, "")!!
+//        println("processedArg: ${llvmtype2string(LLVMTypeOf(processedArg))}")
+    }
+
+    // 2. 处理二级指针和一级指针
+    if (argLayOut == 2) {
+        // 2.1. 获取形参和实参的内层指针类型（二级指针的元素类型）
+        val paramInnerType = LLVMGetElementType(paramType)!! // 形参内层：如 T*
+        val argInnerType = LLVMGetElementType(LLVMTypeOf(processedArg)!!)!!     // 实参内层：如 U addrspace(1)*
+
+        // 2.2 获取内层指针地址空间
+        val paramInnerAddrSpace = LLVMGetPointerAddressSpace(paramInnerType)
+        val argInnerAddrSpace = LLVMGetPointerAddressSpace(argInnerType)
+
+        // 2.3 提取内层指针的"基础类型"（剔除地址空间后的类型）
+        val paramInnerBaseType = stripAddressSpace(paramInnerType) // 如 T
+        val argInnerBaseType = stripAddressSpace(argInnerType)     // 如 U
+
+        if (!areTypesEqual(paramInnerBaseType, argInnerBaseType) ||
+            (argInnerAddrSpace != paramInnerAddrSpace)
+        ){
+//println("Begin bit cast innertype: ${llvmtype2string(LLVMTypeOf(processedArg)!!)}")
+            processedArg = LLVMBuildBitCast(builder, processedArg, paramType, "") ?: error("bit cast failed")
+//            println("processargType: ${llvmtype2string(LLVMTypeOf(processedArg)!!)}")
+        }
+    } else if (argLayOut == 1) {
+       processedArg = bitcast(paramType, processedArg)
+    }
+
+// println("Finish output *************************")
+            return processedArg
+}
+
+// 辅助函数：剔除指针类型的地址空间，获取基础类型（如 T addrspace(1)* → T*）
+private fun stripAddressSpace(pointerType: LLVMTypeRef): LLVMTypeRef {
+    val elementType = LLVMGetElementType(pointerType) ?: return pointerType
+    // 重建一个地址空间为0的指针类型（仅用于类型比较，不影响实际地址空间）
+    return LLVMPointerType(elementType, 0)!! // 假设LLVMPointerType可用
+}
+
+private fun GetLayOutOfPointer(pointerType: LLVMTypeRef, count: Int) : Int {
+    if (LLVMGetTypeKind(pointerType)!! == LLVMTypeKind.LLVMPointerTypeKind) {
+        return GetLayOutOfPointer(LLVMGetElementType(pointerType)!!, count + 1)
+    } else {
+        return count;
+    }
+}
+
+// 辅助函数：比较两个类型是否本质相同（忽略地址空间）
+private fun areTypesEqual(a: LLVMTypeRef, b: LLVMTypeRef): Boolean {
+    val aTy = LLVMGetTypeKind(a)
+    val bTy = LLVMGetTypeKind(b)
+    val res = !(aTy == LLVMTypeKind.LLVMIntegerTypeKind || bTy == LLVMTypeKind.LLVMIntegerTypeKind)
+   // println("Res: ${res}")
+   // println("Finish output areTypesEqual")
+    return res
+}
 
     private fun callRaw(llvmCallable: LlvmCallable, args: List<LLVMValueRef>,
                         exceptionHandler: ExceptionHandler): LLVMValueRef {
@@ -900,14 +1191,141 @@ internal abstract class FunctionGenerationContext(
         return LLVMBuildPhi(builder, type, name)!!
     }
 
-    fun addPhiIncoming(phi: LLVMValueRef, vararg incoming: Pair<LLVMBasicBlockRef, LLVMValueRef>) {
-        memScoped {
-            val incomingValues = incoming.map { it.second }.toCValues()
-            val incomingBlocks = incoming.map { it.first }.toCValues()
+//    fun addPhiIncoming(phi: LLVMValueRef, vararg incoming: Pair<LLVMBasicBlockRef, LLVMValueRef>) {
+//        val phiType = LLVMTypeOf(phi)
+//        val phiTypeKind = LLVMGetTypeKind(phiType)
+//        memScoped {
+//            val mutableIncoming = incoming.toMutableList()
+//            for (i in 0 until incoming.size) {
+//                val newValue: LLVMValueRef = mutableIncoming[i].second
+//                val newValueType = LLVMTypeOf(newValue)
+//                val newValueTypeKind = LLVMGetTypeKind(newValueType)
+//                if (newValueTypeKind == LLVMTypeKind.LLVMPointerTypeKind && phiTypeKind == LLVMTypeKind.LLVMPointerTypeKind) {
+//                    val phiTypeAddrspace = LLVMGetPointerAddressSpace(phiType)
+//                    val newValueTypeAddrspace = LLVMGetPointerAddressSpace(newValueType)
+//                    if (phiTypeAddrspace != newValueTypeAddrspace) {
+//                        val oldPositionHolder = currentPositionHolder
+//                        val newPositionHolder = PositionHolder()
+//                        currentPositionHolder = newPositionHolder
 
-            LLVMAddIncoming(phi, incomingValues, incomingBlocks, incoming.size)
-        }
+//                        val bb = mutableIncoming[i].first
+//                        val lastInsn = LLVMGetLastInstruction(bb)
+//                        if (lastInsn != null) {
+//                            positionBefore(lastInsn)
+//                        } else {
+//                            positionAtEnd(bb)
+//                        }
+
+//                        mutableIncoming[i] = mutableIncoming[i].copy(second = bitcast(LLVMTypeOf(phi), mutableIncoming[i].second))
+
+//                        currentPositionHolder = oldPositionHolder
+//                        newPositionHolder.dispose()
+//                    }
+//                }
+//            }
+
+//            val incomingValues = mutableIncoming.map { it.second }.toCValues()
+//            val incomingBlocks = mutableIncoming.map { it.first }.toCValues()
+//            LLVMAddIncoming(phi, incomingValues, incomingBlocks, mutableIncoming.size)
+
+
+////                val incomingValues = incoming.map { it.second }.toCValues()
+////                val incomingBlocks = incoming.map { it.first }.toCValues()
+////                LLVMAddIncoming(phi, incomingValues, incomingBlocks, incoming.size)
+//        }
+//    }
+
+fun addPhiIncoming(phi: LLVMValueRef, vararg incoming: Pair<LLVMBasicBlockRef, LLVMValueRef>) {
+    val phiType = LLVMTypeOf(phi) ?: error("phi type cannot be null")
+    // 在这里新增Dump:
+ //   println("Output chenraozhong Begin:")
+    val tmpString = llvm2string(phi)
+ //   println("${llvm2string(phi)}")
+    var needCrash = false
+    if (tmpString.contains("phi %struct.ObjHeader**")) {
+        // throw RuntimeException("监测到特定字符串")
+        needCrash = true
     }
+ //   println("Is need crash? ${needCrash}")
+  //  println("Output chenraozhong End:")
+    memScoped {
+        val mutableIncoming = incoming.toMutableList()
+
+        for (i in mutableIncoming.indices) {
+            val (block, value) = mutableIncoming[i]
+            val valueType = LLVMTypeOf(value) ?: error("value type cannot be null")
+
+            // 检查类型兼容性（支持多级指针和地址空间）
+            if (!arePointerTypesCompatible(phiType, valueType)) {
+         //       println("****************** chenraozhong: Run in AddInComing *********")
+                val tmpString2 = llvm2string(value)
+       //         println("${llvm2string(value)}")
+                if (tmpString2.contains("%2 = alloca %struct.ObjHeader addrspace(1)*, i32 4, align 8")) {
+                    if (needCrash) {
+                        throw RuntimeException("监测到特定字符串")
+                    }
+                }
+                val oldPositionHolder = currentPositionHolder
+                val newPositionHolder = PositionHolder()
+                currentPositionHolder = newPositionHolder
+
+                val lastInsn = LLVMGetLastInstruction(block)
+                if (lastInsn != null) {
+                    positionBefore(lastInsn)
+                } else {
+                    positionAtEnd(block)
+                }
+
+                // 执行bitcast转换（确保phiType非空）
+                val castedValue = bitcast(phiType, value)
+                mutableIncoming[i] = block to castedValue
+
+                currentPositionHolder = oldPositionHolder
+                newPositionHolder.dispose()
+            }
+        }
+
+        val incomingValues = mutableIncoming.map { it.second }.toCValues()
+        val incomingBlocks = mutableIncoming.map { it.first }.toCValues()
+        LLVMAddIncoming(phi, incomingValues, incomingBlocks, mutableIncoming.size)
+    }
+}
+
+/**
+ * 递归检查两个类型（含多级指针）的地址空间和结构是否匹配
+ */
+private fun arePointerTypesCompatible(phiType: LLVMTypeRef, valueType: LLVMTypeRef): Boolean {
+    // 非空断言：确保类型引用不为空（LLVM API返回的类型通常非空）
+    val phiKind = LLVMGetTypeKind(phiType!!)
+    val valueKind = LLVMGetTypeKind(valueType!!)
+
+    // 若不是指针类型，直接比较类型是否相同(暂时先不顾非指针场景)
+    if (phiKind == LLVMTypeKind.LLVMPointerTypeKind && valueKind == LLVMTypeKind.LLVMPointerTypeKind) {
+        // 检查当前级指针的地址空间
+        val phiAddrSpace = LLVMGetPointerAddressSpace(phiType)
+        val valueAddrSpace = LLVMGetPointerAddressSpace(valueType)
+        if (phiAddrSpace != valueAddrSpace) {
+            return false
+        }
+            // 递归检查指针指向的元素类型（处理多级指针）
+        val phiElementType = LLVMGetElementType(phiType)
+        val valueElementType = LLVMGetElementType(valueType)
+        return arePointerTypesCompatible(phiElementType!!, valueElementType!!)
+    } else {
+        return true
+    }
+}
+
+/**
+ * 检查两个类型是否可以相互bitcast（间接验证基类型兼容性）
+ * 原理：LLVM中，只有兼容的类型才能bitcast，通过尝试创建bitcast指令判断
+ */
+private fun canBitcast(fromType: LLVMTypeRef, toType: LLVMTypeRef): Boolean {
+    // 方案：创建临时的空值并尝试bitcast，若成功则类型兼容
+    val nullFrom = LLVMConstNull(fromType) ?: return false
+    val casted = LLVMConstBitCast(nullFrom, toType) ?: return false
+    return LLVMTypeOf(casted) == toType // 验证转换结果类型是否正确
+}
 
     fun assignPhis(vararg phiToValue: Pair<LLVMValueRef, LLVMValueRef>) {
         phiToValue.forEach {
@@ -915,8 +1333,10 @@ internal abstract class FunctionGenerationContext(
         }
     }
 
-    fun allocInstance(typeInfo: LLVMValueRef, lifetime: Lifetime, resultSlot: LLVMValueRef?) : LLVMValueRef =
-            call(llvm.allocInstanceFunction, listOf(typeInfo), lifetime, resultSlot = resultSlot)
+    fun allocInstance(typeInfo: LLVMValueRef, lifetime: Lifetime, resultSlot: LLVMValueRef?) : LLVMValueRef {
+        val rst = call(llvm.allocInstanceFunction, listOf(typeInfo), lifetime, resultSlot = resultSlot)
+        return bitcast(llvm.kObjHeaderRef, rst)
+    }
 
     fun allocInstance(irClass: IrClass, lifetime: Lifetime, resultSlot: LLVMValueRef?) =
         if (lifetime == Lifetime.STACK)
@@ -935,7 +1355,8 @@ internal abstract class FunctionGenerationContext(
         return if (lifetime == Lifetime.STACK) {
             stackLocalsManager.allocArray(irClass, count)
         } else {
-            call(llvm.allocArrayFunction, listOf(typeInfo, count), lifetime, exceptionHandler, resultSlot = resultSlot)
+            val rst = call(llvm.allocArrayFunction, listOf(typeInfo, count), lifetime, exceptionHandler, resultSlot = resultSlot)
+            return bitcast(llvm.kObjHeaderRef, rst)
         }
     }
 
@@ -1000,7 +1421,6 @@ internal abstract class FunctionGenerationContext(
 
     /* integers comparisons */
     fun icmpEq(arg0: LLVMValueRef, arg1: LLVMValueRef, name: String = ""): LLVMValueRef = LLVMBuildICmp(builder, LLVMIntPredicate.LLVMIntEQ, arg0, arg1, name)!!
-
     fun icmpGt(arg0: LLVMValueRef, arg1: LLVMValueRef, name: String = ""): LLVMValueRef = LLVMBuildICmp(builder, LLVMIntPredicate.LLVMIntSGT, arg0, arg1, name)!!
     fun icmpGe(arg0: LLVMValueRef, arg1: LLVMValueRef, name: String = ""): LLVMValueRef = LLVMBuildICmp(builder, LLVMIntPredicate.LLVMIntSGE, arg0, arg1, name)!!
     fun icmpLt(arg0: LLVMValueRef, arg1: LLVMValueRef, name: String = ""): LLVMValueRef = LLVMBuildICmp(builder, LLVMIntPredicate.LLVMIntSLT, arg0, arg1, name)!!
@@ -1028,21 +1448,69 @@ internal abstract class FunctionGenerationContext(
     fun select(ifValue: LLVMValueRef, thenValue: LLVMValueRef, elseValue: LLVMValueRef, name: String = ""): LLVMValueRef =
             LLVMBuildSelect(builder, ifValue, thenValue, elseValue, name)!!
 
-    fun bitcast(type: LLVMTypeRef?, value: LLVMValueRef, name: String = "") = LLVMBuildBitCast(builder, value, type, name)!!
+    fun bitcast(type: LLVMTypeRef?, value: LLVMValueRef, name: String = "") : LLVMValueRef {
+        val ty = LLVMGetTypeKind(type)
+        val va = LLVMTypeOf(value)
+        val vaTy = LLVMGetTypeKind(va)
+
+        // 现在发生了 %struct.ObjHeader addrspace(1)**  ---> %struct.ObjHeader addrspace(1)*的场景，存在问题
+        if (va != null) {
+        val desTyName = llvmtype2string(type)
+        val valTyName = llvmtype2string(va)
+        if (desTyName.contains("%struct.ObjHeader addrspace(1)*") &&
+            valTyName.contains("%struct.ObjHeader addrspace(1)**")) {
+//            println("Output in bitcast")
+//            println("desTyName: ${desTyName}")
+//            println("valTyName: ${valTyName}")
+            // throw RuntimeException("监测到特定addrcast")
+        }
+        }
+
+        // TODO: 判断存在bug
+        if (ty == LLVMTypeKind.LLVMPointerTypeKind && vaTy == LLVMTypeKind.LLVMPointerTypeKind) {
+            val tyAddrSpace = LLVMGetPointerAddressSpace(type)
+            val vaTyAddrSpace = LLVMGetPointerAddressSpace(va)
+            if (tyAddrSpace != vaTyAddrSpace) {
+                return LLVMBuildAddrSpaceCast(builder, value, type, name)!!
+            } else {
+                return LLVMBuildBitCast(builder, value, type, name)!!
+            }
+        } else {
+            if (vaTy == LLVMTypeKind.LLVMIntegerTypeKind && ty == LLVMTypeKind.LLVMPointerTypeKind) {
+                return LLVMBuildIntToPtr(builder, value, type, name)!!
+            }
+            return LLVMBuildBitCast(builder, value, type, name)!!
+        }
+    }
 
     fun intToPtr(value: LLVMValueRef?, DestTy: LLVMTypeRef, Name: String = "") = LLVMBuildIntToPtr(builder, value, DestTy, Name)!!
     fun ptrToInt(value: LLVMValueRef?, DestTy: LLVMTypeRef, Name: String = "") = LLVMBuildPtrToInt(builder, value, DestTy, Name)!!
 
-    fun gep(type: LLVMTypeRef, base: LLVMValueRef, index: LLVMValueRef, name: String = ""): LLVMValueRef =
-            LLVMBuildGEP2(builder, type, base, cValuesOf(index), 1, name)!!
+//    fun gep(type: LLVMTypeRef, base: LLVMValueRef, index: LLVMValueRef, name: String = ""): LLVMValueRef =
+//            LLVMBuildGEP2(builder, type, base, cValuesOf(index), 1, name)!!
 
-    fun structGep(type: LLVMTypeRef, base: LLVMValueRef, index: Int, name: String = ""): LLVMValueRef =
-            LLVMBuildStructGEP2(builder, type, base, index, name)!!
+//    fun structGep(type: LLVMTypeRef, base: LLVMValueRef, index: Int, name: String = ""): LLVMValueRef =
+//            LLVMBuildStructGEP2(builder, type, base, index, name)!!
+
+    fun gep(type: LLVMTypeRef, base: LLVMValueRef, index: LLVMValueRef, name: String = ""): LLVMValueRef {
+        // 这里需要新增一层转换，判断base filed得到的类型是否是objheader，如果不是，就把addrspace(1)进行剥离.
+    //    println("Output in gep")
+    //    println("type: ${llvmtype2string(type)}, base: ${llvm2string(base)}, index: ${llvm2string(index)}, name: ${name}")
+    //    println("Finish Output in gep")
+        return LLVMBuildGEP2(builder, type, base, cValuesOf(index), 1, name)!!
+    }
+
+    fun structGep(type: LLVMTypeRef, base: LLVMValueRef, index: Int, name: String = ""): LLVMValueRef {
+    //    println("Output in structGep")
+    //    println("type: ${llvmtype2string(type)}, base: ${llvm2string(base)}, index: ${index}, name: ${name}")
+    //    println("Finish Output in sturctGep")
+        return LLVMBuildStructGEP2(builder, type, base, index, name)!!
+    }
 
     fun extractValue(aggregate: LLVMValueRef, index: Int, name: String = ""): LLVMValueRef =
             LLVMBuildExtractValue(builder, aggregate, index, name)!!
 
-    fun gxxLandingpad(numClauses: Int, name: String = "", switchThreadState: Boolean = false): LLVMValueRef {
+    fun gxxLandingpad(numClauses: Int, name: String = "", switchThreadState: Boolean = false, setCurrentFrame: Boolean = true): LLVMValueRef {
         val personalityFunction = llvm.gxxPersonalityFunction
 
         // Type of `landingpad` instruction result (depends on personality function):
@@ -1052,8 +1520,10 @@ internal abstract class FunctionGenerationContext(
         if (switchThreadState) {
             switchThreadState(Runnable)
         }
-        call(llvm.setCurrentFrameFunction, listOf(slotsPhi!!))
-        setCurrentFrameIsCalled = true
+        if (setCurrentFrame) {
+            call(llvm.setCurrentFrameFunction, listOf(slotsPhi!!))
+            setCurrentFrameIsCalled = true
+        }
 
         return landingpad
     }
@@ -1179,11 +1649,13 @@ internal abstract class FunctionGenerationContext(
         // Pointer to Kotlin exception object:
         val exceptionPtr = call(llvm.Kotlin_getExceptionObject, listOf(exceptionRawPtr), Lifetime.GLOBAL)
 
+        val typeInfoOrMetaPtrRaw = bitcast(llvm.kObjHeaderRef, exceptionPtr)
+
         // __cxa_end_catch performs some C++ cleanup, including calling `ExceptionObjHolder` class destructor.
         val endCatch = llvm.cxaEndCatchFunction
         call(endCatch, listOf())
 
-        return exceptionPtr
+        return typeInfoOrMetaPtrRaw
     }
 
     private fun createForeignException(landingpadResult: LLVMValueRef, exceptionHandler: ExceptionHandler): LLVMValueRef {
@@ -1282,7 +1754,9 @@ internal abstract class FunctionGenerationContext(
         val memoryOrder = LLVMAtomicOrdering.LLVMAtomicOrderingMonotonic
 
         // TODO: Get rid of the bitcast here by supplying the type in the GEP above.
-        val typeInfoOrMetaPtrRaw = bitcast(pointerType(codegen.intPtrType), typeInfoOrMetaPtr)
+        //
+        // TODO: is typeInfoOrMetaPtr always addr 1?
+        val typeInfoOrMetaPtrRaw = bitcast(pointerTypeOne(codegen.intPtrType), typeInfoOrMetaPtr)
         val typeInfoOrMetaWithFlags = load(codegen.intPtrType, typeInfoOrMetaPtrRaw, memoryOrder = memoryOrder)
         // Clear two lower bits.
         val typeInfoOrMetaRaw = and(typeInfoOrMetaWithFlags, codegen.immTypeInfoMask)
@@ -1380,7 +1854,13 @@ internal abstract class FunctionGenerationContext(
         }
 
         positionAtEnd(localsInitBb)
-        slotsPhi = phi(kObjHeaderPtrPtr)
+        // 感觉是这里存在问题，需要换成PtrRef
+        // slotsPhi = phi(kObjHeaderPtrPtr)
+        slotsPhi = phi(kObjHeaderRefPtr)
+     //   println("Run in prologue")
+        val tmpString = llvm2string(slotsPhi)
+     //   println("${tmpString}")
+     //   println("Finish Run in prologue")
         // Is removed by DCE trivially, if not needed.
         /*arenaSlot = intToPtr(
                 or(ptrToInt(slotsPhi, codegen.intPtrType), codegen.immOneIntPtrType), kObjHeaderPtrPtr)*/
@@ -1392,7 +1872,7 @@ internal abstract class FunctionGenerationContext(
 
         appendingTo(prologueBb) {
             val slots = if (needSlotsPhi || needCleanupLandingpadAndLeaveFrame)
-                LLVMBuildArrayAlloca(builder, kObjHeaderPtr, llvm.int32(slotCount), "")!!
+                LLVMBuildArrayAlloca(builder, kObjHeaderRef, llvm.int32(slotCount), "")!!
             else
                 kNullObjHeaderPtrPtr
             if (needSlots || needCleanupLandingpadAndLeaveFrame) {
@@ -1401,6 +1881,7 @@ internal abstract class FunctionGenerationContext(
                 val slotsMem = bitcast(llvm.int8PtrType, slots)
                 memset(slotsMem, 0, slotCount * codegen.runtime.pointerSize)
             }
+            // 错误的phi结点是在这里生成的.
             addPhiIncoming(slotsPhi!!, prologueBb to slots)
             memScoped {
                 slotToVariableLocation.forEach { (slot, variable) ->
@@ -1443,13 +1924,23 @@ internal abstract class FunctionGenerationContext(
             startLocation?.let { debugLocation(it, it) }
             if (needsRuntimeInit || switchToRunnable) {
                 check(!forbidRuntime) { "Attempt to init runtime where runtime usage is forbidden" }
+                call(llvm.saveX28, emptyList())
                 call(llvm.initRuntimeIfNeeded, emptyList())
             }
             if (switchToRunnable) {
                 switchThreadState(Runnable)
             }
+            if (irFunction?.annotations?.hasAnnotation(RuntimeNames.exportForCppRuntime) == true || switchToRunnable) {
+                if (irFunction?.name?.asString() == "Konan_start") {
+                    saveStackFrameR2KInitGlobals()
+                } else {
+                    saveStackFrameR2KExportForCppRuntime()
+                }
+            }
             if (needSlots || needCleanupLandingpadAndLeaveFrame) {
-                call(llvm.enterFrameFunction, listOf(slotsPhi!!, llvm.int32(0), llvm.int32(slotCount)))
+                if (setCurrentFrameIsCalled) {
+                    call(llvm.enterFrameFunction, listOf(slotsPhi!!, llvm.int32(vars.skipSlots), llvm.int32(slotCount)))
+                }
             } else {
                 check(!setCurrentFrameIsCalled)
             }
@@ -1511,9 +2002,20 @@ internal abstract class FunctionGenerationContext(
     }
 
     private fun handleEpilogueExperimentalMM() {
+        if (irFunction?.annotations?.hasAnnotation(RuntimeNames.exportForCppRuntime) == true || switchToRunnable) {
+            if (irFunction?.name?.asString() == "Konan_start") {
+                restoreStackFrameR2KInitGlobals()
+            } else {
+                restoreStackFrameN2KNativeToKotlin()
+            }
+        }
         if (switchToRunnable) {
             check(!forbidRuntime) { "Generating a bridge when runtime is forbidden" }
             switchThreadState(Native)
+        }
+
+        if (switchToRunnable || needsRuntimeInit) {
+            call(llvm.restoreX28, listOf())
         }
     }
 
@@ -1644,8 +2146,10 @@ internal abstract class FunctionGenerationContext(
     private fun releaseVars() {
         if (needCleanupLandingpadAndLeaveFrame || needSlots) {
             check(!forbidRuntime) { "Attempt to leave a frame where runtime usage is forbidden" }
-            call(llvm.leaveFrameFunction,
-                    listOf(slotsPhi!!, llvm.int32(vars.skipSlots), llvm.int32(slotCount)))
+            if (setCurrentFrameIsCalled) {
+                call(llvm.leaveFrameFunction,
+                     listOf(slotsPhi!!, llvm.int32(vars.skipSlots), llvm.int32(slotCount)))
+            }
         }
         if (!stackLocalsManager.isEmpty() && context.memoryModel != MemoryModel.EXPERIMENTAL) {
             stackLocalsManager.clean(refsOnly = true) // Only bother about not leaving any dangling references.

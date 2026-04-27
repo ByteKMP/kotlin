@@ -603,10 +603,6 @@ allprojects {
 
         mirrorRepo?.let(::maven)
 
-        maven("https://artifact.bytedance.com/repository/releases/")
-
-        kotlinBuildProperties.getOrNull("customMavenURL")?.toString()?.let(::maven)
-
         maven(intellijRepo) {
             content {
                 includeGroupByRegex("com\\.jetbrains\\.intellij(\\..+)?")
@@ -828,7 +824,6 @@ tasks {
             dependsOn(":kotlin-native:Interop:Indexer:check")
             dependsOn(":kotlin-native:Interop:StubGenerator:check")
             dependsOn(":kotlin-native:backend.native:check")
-            dependsOn(":kotlin-native:tools:kdumputil:check")
         }
     }
 

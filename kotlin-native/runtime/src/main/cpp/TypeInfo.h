@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <string>
 
 #include "Common.h"
 
@@ -89,6 +88,25 @@ struct InterfaceTableRecord {
     VTableElement const* vtable;
 };
 
+class KNStateWord {
+public:
+    struct GCStateWord {
+      uint64_t address_ : 59;
+      uint64_t valid_ : 1;
+      uint64_t remainded_ : 4;
+    };
+
+    void SetValid() {
+        state_.valid_ = 1;
+    }
+
+    bool IsValid() {
+      return state_.valid_ == 1;
+    }
+private:
+    GCStateWord state_;
+};
+
 // This struct represents runtime type information and by itself is the compile time
 // constant.
 // When adding a field here do not forget to adjust:
@@ -165,8 +183,6 @@ struct TypeInfo {
         }
         return true;
     }
-
-    std::string fqName() const;
 #endif
 };
 

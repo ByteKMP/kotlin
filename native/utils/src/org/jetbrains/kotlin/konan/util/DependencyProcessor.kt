@@ -32,9 +32,6 @@ private val Properties.dependenciesUrl: String
     get() = getProperty("dependenciesUrl")
         ?: throw IllegalStateException("No such property in konan.properties: dependenciesUrl")
 
-private val Properties.bytedanceDependenciesUrl: String?
-    get() = getProperty("bytedanceDependenciesUrl")
-
 private val Properties.airplaneMode : Boolean
     get() = getProperty("airplaneMode")?.toBoolean() ?: false
 
@@ -61,7 +58,6 @@ private fun Properties.findCandidates(dependencies: List<String>): Map<String, L
                             DependencySource.Remote.Public(candidateSpec.removePrefix(REMOTE_PUBLIC_SUBDIRECTORY))
 
                         candidateSpec == REMOTE_INTERNAL -> DependencySource.Remote.Internal
-                        candidateSpec == REMOTE_BYTEDANCE -> DependencySource.Remote.Bytedance
                         else -> DependencySource.Local(File(candidateSpec))
                     }
                 }
@@ -73,10 +69,8 @@ private fun Properties.findCandidates(dependencies: List<String>): Map<String, L
 private const val REMOTE_PUBLIC = "remote:public"
 private const val REMOTE_PUBLIC_SUBDIRECTORY = "$REMOTE_PUBLIC:"
 private const val REMOTE_INTERNAL = "remote:internal"
-private const val REMOTE_BYTEDANCE = "remote:bytedance"
 
 private val KonanPropertiesLoader.dependenciesUrl : String            get() = properties.dependenciesUrl
-private val KonanPropertiesLoader.bytedanceDependenciesUrl : String?  get() = properties.bytedanceDependenciesUrl
 
 sealed class DependencySource {
     data class Local(val path: File) : DependencySource()
@@ -84,7 +78,6 @@ sealed class DependencySource {
     sealed class Remote : DependencySource() {
         class Public(val subDirectory: String? = null) : Remote()
         object Internal : Remote()
-        object Bytedance : Remote()
     }
 }
 
@@ -95,7 +88,6 @@ sealed class DependencySource {
 class DependencyProcessor(
     dependenciesRoot: File,
     private val dependenciesUrl: String,
-    private val bytedanceDependenciesUrl: String?,
     dependencyToCandidates: Map<String, List<DependencySource>>,
     homeDependencyCache: File = DependencyDirectories.getDependencyCacheDir(dependenciesRoot.absolutePath),
     private val airplaneMode: Boolean = false,
@@ -127,7 +119,6 @@ class DependencyProcessor(
     constructor(dependenciesRoot: File,
                 properties: KonanPropertiesLoader,
                 dependenciesUrl: String = properties.dependenciesUrl,
-                bytedanceDependenciesUrl: String? = properties.bytedanceDependenciesUrl,
                 keepUnstable:Boolean = true,
                 archiveType: ArchiveType = ArchiveType.systemDefault,
                 customProgressCallback: ProgressCallback? = null) : this(
@@ -135,7 +126,6 @@ class DependencyProcessor(
             properties.properties,
             properties.dependencies,
             dependenciesUrl,
-            bytedanceDependenciesUrl,
             keepUnstable = keepUnstable,
             archiveType = archiveType,
             customProgressCallback = customProgressCallback)
@@ -144,13 +134,11 @@ class DependencyProcessor(
                 properties: Properties,
                 dependencies: List<String>,
                 dependenciesUrl: String = properties.dependenciesUrl,
-                bytedanceDependenciesUrl: String? = properties.bytedanceDependenciesUrl,
                 keepUnstable:Boolean = true,
                 archiveType: ArchiveType = ArchiveType.systemDefault,
                 customProgressCallback: ProgressCallback? = null ) : this(
             dependenciesRoot,
             dependenciesUrl,
-            bytedanceDependenciesUrl,
             dependencyToCandidates = properties.findCandidates(dependencies),
             airplaneMode = properties.airplaneMode,
             maxAttempts = properties.downloadingAttempts,
@@ -189,24 +177,13 @@ class DependencyProcessor(
         }
     }
 
-    private fun String.getFileNameFromMaven(baseUrl: String): String {
-        val artifactName = baseUrl.removeSuffix("/").substringAfterLast("/")
-        val versionName = this
-        return "$artifactName-$versionName" // maven 的文件名格式
-    }
-
-    private fun downloadDependency(dependency: String, baseUrl: String, archiveExtractor: ArchiveExtractor, isMavenRepository: Boolean) {
+    private fun downloadDependency(dependency: String, baseUrl: String, archiveExtractor: ArchiveExtractor) {
         val depDir = File(dependenciesDirectory, dependency)
         val depName = depDir.name
 
         val fileName = "$depName.${archiveType.fileExtension}"
-        val remoteFileName = if (isMavenRepository) {
-            "$depName/${depName.getFileNameFromMaven(baseUrl)}.${archiveType.fileExtension}"
-        } else {
-            fileName
-        }
         val archive = cacheDirectory.resolve(fileName)
-        val url = URL("$baseUrl/$remoteFileName")
+        val url = URL("$baseUrl/$fileName")
 
         val extractedDependencies = DependencyFile(dependenciesDirectory, ".extracted")
         if (extractedDependencies.contains(depName) &&
@@ -257,7 +234,6 @@ class DependencyProcessor(
                 is DependencySource.Local -> candidate.takeIf { it.path.exists() }
                 is DependencySource.Remote.Public -> candidate
                 DependencySource.Remote.Internal -> candidate.takeIf { InternalServer.isAvailable }
-                DependencySource.Remote.Bytedance -> candidate
             }
         }.firstOrNull()
 
@@ -324,7 +300,6 @@ class DependencyProcessor(
             RandomAccessFile(lockFile, "rw").use {
                 it.channel.lock().use {
                     remoteDependencies.forEach { (dependency, candidate) ->
-                        var useMaven = false
                         val baseUrl = when (candidate) {
                             is DependencySource.Remote.Public -> if (candidate.subDirectory != null) {
                                 "$dependenciesUrl/${candidate.subDirectory}"
@@ -332,13 +307,9 @@ class DependencyProcessor(
                                 dependenciesUrl
                             }
                             DependencySource.Remote.Internal -> InternalServer.url
-                            DependencySource.Remote.Bytedance -> {
-                                useMaven = true
-                                bytedanceDependenciesUrl ?: dependenciesUrl
-                            }
                         }
                         // TODO: consider using different caches for different remotes.
-                        downloadDependency(dependency, baseUrl, archiveExtractor, useMaven)
+                        downloadDependency(dependency, baseUrl, archiveExtractor)
                     }
                 }
             }

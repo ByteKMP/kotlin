@@ -14,7 +14,6 @@ struct AllocatedSizeTracker {
     public:
         void onPageOverflow(std::size_t allocatedBytes) noexcept;
         void afterSweep(std::size_t allocatedBytes) noexcept;
-        void reset() noexcept;
 
     private:
         std::size_t allocatedBytesLastRecorded_ = 0;

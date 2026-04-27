@@ -5,8 +5,13 @@
 
 #pragma once
 
+#include <cstdlib>
+#include "crt/cpp/HeapInterface.hpp"
+
 #include "Memory.h"
 #include "std_support/Atomic.hpp"
+#include "MemoryManagerSwitch.hpp"
+
 
 #if __has_feature(thread_sanitizer)
 #include <sanitizer/tsan_interface.h>
@@ -39,11 +44,12 @@ public:
     DirectRefAccessor() = delete;
     DirectRefAccessor& operator=(const DirectRefAccessor&) = delete;
 
-    explicit DirectRefAccessor(ObjHeader*& fieldRef) noexcept : ref_(fieldRef) {}
-    explicit DirectRefAccessor(ObjHeader** fieldPtr) noexcept : DirectRefAccessor(*fieldPtr) {}
-    DirectRefAccessor(const DirectRefAccessor& other) noexcept : DirectRefAccessor(other.ref_) {}
+    // explicit DirectRefAccessor(ObjHeader*& fieldRef) noexcept : ref_(fieldRef) {}
+    explicit DirectRefAccessor(ObjHeader** fieldPtr) noexcept : refPtr_(fieldPtr) {}
+    explicit DirectRefAccessor(ObjHeader** fieldPtr, ObjHeader *thisPtr) noexcept : refPtr_(fieldPtr), this_(thisPtr) {}
+    DirectRefAccessor(const DirectRefAccessor& other) noexcept : DirectRefAccessor(other.refPtr_) {}
 
-    ObjHeader** location() const noexcept { return &ref_; }
+    ObjHeader** location() const noexcept { return refPtr_; }
 
     ALWAYS_INLINE operator ObjHeader*() const noexcept { return load(); }
     ALWAYS_INLINE ObjHeader* operator=(ObjHeader* desired) noexcept { store(desired); return desired; }
@@ -59,40 +65,101 @@ public:
 #endif
         return loaded;
 #else
-        return ref_;
+        // CheckMode must be Fast or better change call order of ReadHeapRef <-> this.load to keep only one check
+        return checkUseCRT<CheckMode::Fast>([&] {
+            return reinterpret_cast<ObjHeader*>(common::BaseRuntime::ReadBarrier(this_, refPtr_));
+        }, [&] {
+            return *refPtr_;
+        });
 #endif
     }
 
     ALWAYS_INLINE void store(ObjHeader* desired) noexcept {
+        checkUseCRT<CheckMode::Fast>([&] {
+            if (this_) {
+                // TODO:  #20: desired is a cached boxed value
+                if (common::IsHeapAddress(desired)) {
+                    common::BaseRuntime::WriteBarrier(this_, refPtr_, desired);
+                }
+            }
+        });
 #if STRICT_ATOMICS_IN_HEAP
         storeAtomic(desired, std::memory_order_relaxed);
 #else
-        ref_ = desired;
+        *refPtr_ = desired;
 #endif
     }
 
     ALWAYS_INLINE auto atomic() noexcept {
-        return std_support::atomic_ref{ref_};
+        return std_support::atomic_ref{*refPtr_};
     }
     ALWAYS_INLINE auto atomic() const noexcept {
-        return std_support::atomic_ref{ref_};
+        return std_support::atomic_ref{*refPtr_};
     }
 
     ALWAYS_INLINE ObjHeader* loadAtomic(std::memory_order order) const noexcept {
-        return atomic().load(order);
+        return checkUseCRT<CheckMode::Fast>([&] {
+            return reinterpret_cast<ObjHeader*>(common::BaseRuntime::AtomicReadBarrier(this_, refPtr_, order));
+        }, [&] {
+            return atomic().load(order);
+        });
     }
     ALWAYS_INLINE void storeAtomic(ObjHeader* desired, std::memory_order order) noexcept {
+        checkUseCRT<CheckMode::Fast>([&] {
+            if (this_) {
+                //TODO: #20 desired is a cached boxed value
+                if (common::IsHeapAddress(desired)) {
+                    common::BaseRuntime::WriteBarrier(this_, refPtr_, desired);
+                }
+            }
+        });
         atomic().store(desired, order);
     }
     ALWAYS_INLINE ObjHeader* exchange(ObjHeader* desired, std::memory_order order) noexcept {
-        return atomic().exchange(desired, order);
+        return checkUseCRT<CheckMode::Fast>([&] {
+            // Canonicalize
+            load();
+            if (this_) {
+                // TODO:  #20: desired is a cached boxed value
+                if (common::IsHeapAddress(desired)) {
+                    common::BaseRuntime::WriteBarrier(this_, refPtr_, desired);
+                }
+            }
+            return atomic().exchange(desired, order);
+        }, [&] {
+            return atomic().exchange(desired, order);
+        });
     }
     ALWAYS_INLINE bool compareAndExchange(ObjHeader*& expected, ObjHeader* desired, std::memory_order order) noexcept {
-        return atomic().compare_exchange_strong(expected, desired, order);
+        return checkUseCRT<CheckMode::Fast>([&] {
+            // Canonicalize
+            ObjHeader* cur = load();
+            if (cur != expected) {
+                // value has been moved, simply return false and update expected
+                expected = cur;
+                return false;
+            }
+
+            // Till this point all values are to-space, we can simply use CAS to try install the value
+            bool ok = atomic().compare_exchange_strong(expected, desired, order);
+            if (ok) {
+                if (this_) {
+                    // TODO:  #20: desired is a cached boxed value
+                    if (common::IsHeapAddress(desired)) {
+                        common::BaseRuntime::WriteBarrier(this_, refPtr_, desired);
+                    }
+                }
+                return true;
+            }
+            return false;
+        }, [&] {
+            return atomic().compare_exchange_strong(expected, desired, order);
+        });
     }
 
 private:
-    ObjHeader*& ref_;
+    ObjHeader** refPtr_;
+    ObjHeader* this_ = nullptr;
 };
 
 /**
@@ -106,8 +173,9 @@ public:
     RefAccessor() = delete;
     RefAccessor& operator=(const RefAccessor&) = delete;
 
-    explicit RefAccessor(ObjHeader*& fieldRef) noexcept : direct_(fieldRef) {}
-    explicit RefAccessor(ObjHeader** fieldPtr) noexcept : RefAccessor(*fieldPtr) {}
+    explicit RefAccessor(ObjHeader*& fieldRef) noexcept : direct_(&fieldRef) {}
+    explicit RefAccessor(ObjHeader** fieldPtr) noexcept : direct_(fieldPtr) {}
+    RefAccessor(ObjHeader** fieldPtr, ObjHeader* thisPtr) noexcept : direct_(fieldPtr, thisPtr) {}
     RefAccessor(const RefAccessor& other) noexcept : direct_(other.direct_) {}
 
     DirectRefAccessor direct() const noexcept { return direct_; }

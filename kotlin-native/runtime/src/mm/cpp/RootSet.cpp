@@ -9,10 +9,16 @@
 #include "GlobalData.hpp"
 #include "ThreadData.hpp"
 
+#define ENABLE_STACKMAP 1
+
 using namespace kotlin;
 
 mm::ThreadRootSet::Iterator::Iterator(begin_t, ThreadRootSet& owner) noexcept :
+#if !ENABLE_STACKMAP
     owner_(owner), phase_(Phase::kStack), stackIterator_(owner_.stack_.begin()) {
+#else
+    owner_(owner), phase_(Phase::kTLS), tlsIterator_(owner_.tls_.begin()) {
+#endif
     Init();
 }
 
@@ -21,11 +27,9 @@ mm::ThreadRootSet::Iterator::Iterator(end_t, ThreadRootSet& owner) noexcept : ow
 mm::ThreadRootSet::Value mm::ThreadRootSet::Iterator::operator*() noexcept {
     switch (phase_) {
         case Phase::kStack:
-            copyObjIncludePtr(stackIterator_.getObjectPtr(), gc::kGcRootStackType);
-            return {stackIterator_.getObjectPtr(), Source::kStack};
+            return {*stackIterator_, Source::kStack};
         case Phase::kTLS:
-            copyObjIncludePtr(tlsIterator_.getObjectPtr(), gc::kGcRootTlsType);
-            return {tlsIterator_.getObjectPtr(), Source::kTLS};
+            return {**tlsIterator_, Source::kTLS};
         case Phase::kDone:
             RuntimeFail("Cannot dereference");
     }
@@ -89,17 +93,11 @@ mm::GlobalRootSet::Iterator::Iterator(end_t, GlobalRootSet& owner) noexcept : ow
 mm::GlobalRootSet::Value mm::GlobalRootSet::Iterator::operator*() noexcept {
     switch (phase_) {
         case Phase::kGlobals:
-            copyObjIncludePtr(*globalsIterator_, gc::kGcRootGlobalType);
             return {**globalsIterator_, Source::kGlobal};
+        case Phase::kStableRefs:
+            return {*specialRefsIterator_, Source::kStableRef};
         case Phase::kDone:
             RuntimeFail("Cannot dereference");
-        case Phase::kStableRefs:
-            ObjHeader *newObj = nullptr;
-            copyObj(*specialRefsIterator_, &newObj, gc::kGcRootStableType);
-            if (newObj != nullptr) {
-                specialRefsIterator_.setNewObj(newObj);
-            }
-            return {*specialRefsIterator_, Source::kStableRef};
     }
 }
 

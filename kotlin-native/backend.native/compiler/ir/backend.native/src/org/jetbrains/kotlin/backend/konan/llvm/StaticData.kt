@@ -30,6 +30,7 @@ internal open class StaticData(val module: LLVMModuleRef, private val llvm: Code
 
                 // Globals created with this API are *not* thread local.
                 val llvmGlobal = LLVMAddGlobal(module, type, name)!!
+//                val llvmGlobal = LLVMAddGlobalInAddressSpace(module, type, name, 1)!!
 
                 if (!isExported) {
                     LLVMSetLinkage(llvmGlobal, LLVMLinkage.LLVMInternalLinkage)

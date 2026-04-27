@@ -40,6 +40,8 @@ fun IrClass.inlinedClassIsNullable(): Boolean = this.defaultType.makeNullable().
 
 fun IrClass.isUsedAsBoxClass(): Boolean = IrTypeInlineClassesSupport.isUsedAsBoxClass(this)
 
+fun IrType.binaryTypeIsReferenceFalse(): Boolean = false // this.computePrimitiveBinaryTypeOrNull() == null
+
 fun IrType.binaryTypeIsReference(): Boolean = this.computePrimitiveBinaryTypeOrNull() == null
 
 internal inline fun <R> IrType.unwrapToPrimitiveOrReference(

@@ -10,12 +10,17 @@ import kotlin.native.internal.GCUnsafeCall
 
 @ExperimentalForeignApi
 public class Pinned<T : Any> @PublishedApi internal constructor(obj: T) {
-    private var obj: T? = obj.pinnable()
+    private var obj: T? = obj
+
+    init {
+        GCPin(obj)
+    }
 
     /**
      * Disposes the handle. It must not be [used][get] after that.
      */
     public fun unpin() {
+        GCUnpin(obj)
         obj = null
     }
 
@@ -111,9 +116,6 @@ private inline fun <T : Any, P : CPointed> T.usingPinned(
     }
 }
 
-@GCUnsafeCall("Kotlin_Interop_pinnable")
-private external fun <T> T.pinnable(): T
-
 @GCUnsafeCall("Kotlin_Arrays_getByteArrayAddressOfElement")
 private external fun ByteArray.addressOfElement(index: Int): CPointer<ByteVar>
 
@@ -149,3 +151,9 @@ private external fun FloatArray.addressOfElement(index: Int): CPointer<FloatVar>
 
 @GCUnsafeCall("Kotlin_Arrays_getDoubleArrayAddressOfElement")
 private external fun DoubleArray.addressOfElement(index: Int): CPointer<DoubleVar>
+
+@GCUnsafeCall("Kotlin_Pinned_GCPin")
+private external fun <T : Any> Pinned<T>.GCPin(obj: T?)
+
+@GCUnsafeCall("Kotlin_Pinned_GCUnpin")
+private external fun <T : Any> Pinned<T>.GCUnpin(obj: T?)

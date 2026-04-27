@@ -19,6 +19,18 @@ internal fun verifyModule(llvmModule: LLVMModuleRef, current: String = "") = mem
 
     if (verificationResult != 0) {
         throwModuleVerificationError(llvmModule, current, verificationError)
+    } else {
+        val moduleDumpFile = Files.createTempFile("kotlin_native_2_0_llvm_module_dump", ".ll").toFile()
+
+        // 创建 StringBuilder 实例作为接收者
+        val stringBuilder = StringBuilder()
+        // 通过 StringBuilder 实例调用扩展函数
+        stringBuilder.dumpModuleAndAppendDetails(llvmModule, moduleDumpFile)
+
+        // 如果需要将 StringBuilder 的内容写入文件，可以添加：
+        // moduleDumpFile.writeText(stringBuilder.toString())
+
+        moduleDumpFile.appendText(verificationError.orEmpty())
     }
 }
 

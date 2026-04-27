@@ -14,25 +14,23 @@
 
 using namespace kotlin;
 
-template <typename Unit>
-void checkContentsEquality(const char* ascii, const Unit* expected) {
-    auto actual = CreatePermanentStringFromCString(ascii);
-    auto header = StringHeader::of(actual);
-    EXPECT_THAT(header->encoding(), sizeof(Unit) == 1 ? StringEncoding::kLatin1 : StringEncoding::kUTF16);
-    size_t size = header->size() / sizeof(Unit);
-    EXPECT_THAT(size, std::char_traits<Unit>::length(expected));
-    const Unit* data = reinterpret_cast<const Unit*>(header->data());
-    for (size_t i=0; i<size; i++) {
-        EXPECT_THAT(data[i], expected[i]);
+void checkContentsEquality(ArrayHeader* actual, const char16_t* expected) {
+    EXPECT_THAT(actual->count_, std::char_traits<char16_t>::length(expected));
+    for (size_t i=0; i<actual->count_; i++) {
+        EXPECT_THAT(*CharArrayAddressOfElementAt(actual, i), expected[i]);
     }
-    EXPECT_THAT(actual->permanent(), true);
-    FreePermanentStringForTests(actual);  // to prevent Address Sanitizer test failures, permanently allocated strings must be deallocated before test end
+    EXPECT_THAT(actual->obj()->permanent(), true);
 }
 
 TEST(KStringTest, CreatePermanentStringFromCString_ascii) {
     const char* ascii = "Ascii";
     EXPECT_THAT(strlen(ascii), 5);
-    checkContentsEquality(ascii, ascii);
+    const char16_t* expected = u"Ascii";
+    EXPECT_THAT(std::char_traits<char16_t>::length(expected), 5);
+
+    auto actual = CreatePermanentStringFromCString(ascii)->array();
+    checkContentsEquality(actual, expected);
+    FreePermanentStringForTests(actual);  // to prevent Address Sanitizer test failures, permanently allocated strings must be deallocated before test end
 }
 
 TEST(KStringTest, CreatePermanentStringFromCString_misc) {
@@ -40,7 +38,10 @@ TEST(KStringTest, CreatePermanentStringFromCString_misc) {
     EXPECT_THAT(strlen(non_ascii), 35);
     const char16_t* expected = u"-£öü²ソニーΣℜ∫♣‰€";
     EXPECT_THAT(std::char_traits<char16_t>::length(expected), 14);
-    checkContentsEquality(non_ascii, expected);
+
+    auto actual = CreatePermanentStringFromCString(non_ascii)->array();
+    checkContentsEquality(actual, expected);
+    FreePermanentStringForTests(actual);  // to prevent Address Sanitizer test failures, permanently allocated strings must be deallocated before test end
 }
 
 TEST(KStringTest, CreatePermanentStringFromCString_surrogates) {
@@ -48,13 +49,21 @@ TEST(KStringTest, CreatePermanentStringFromCString_surrogates) {
     EXPECT_THAT(strlen(surrogates), 20);
     const char16_t* expected = u"😃𓄀🌀🐀𝜀";
     EXPECT_THAT(std::char_traits<char16_t>::length(expected), 10);
-    checkContentsEquality(surrogates, expected);
+
+    auto actual = CreatePermanentStringFromCString(surrogates)->array();
+    checkContentsEquality(actual, expected);
+    FreePermanentStringForTests(actual);  // to prevent Address Sanitizer test failures, permanently allocated strings must be deallocated before test end
 }
 
 TEST(KStringTest, CreatePermanentStringFromCString_empty) {
     const char* empty = "";
     EXPECT_THAT(strlen(empty), 0);
-    checkContentsEquality(empty, empty);
+    const char16_t* expected = u"";
+    EXPECT_THAT(std::char_traits<char16_t>::length(expected), 0);
+
+    auto actual = CreatePermanentStringFromCString(empty)->array();
+    checkContentsEquality(actual, expected);
+    FreePermanentStringForTests(actual);  // to prevent Address Sanitizer test failures, permanently allocated strings must be deallocated before test end
 }
 
 TEST(KStringTest, CreatePermanentStringFromCString_impossible) {
@@ -62,7 +71,10 @@ TEST(KStringTest, CreatePermanentStringFromCString_impossible) {
     EXPECT_THAT(strlen(impossible), 1);
     const char16_t* expected = u"\xfffd";
     EXPECT_THAT(std::char_traits<char16_t>::length(expected), 1);
-    checkContentsEquality(impossible, expected);
+
+    auto actual = CreatePermanentStringFromCString(impossible)->array();
+    checkContentsEquality(actual, expected);
+    FreePermanentStringForTests(actual);  // to prevent Address Sanitizer test failures, permanently allocated strings must be deallocated before test end
 }
 
 TEST(KStringTest, CreatePermanentStringFromCString_overlong) {
@@ -70,5 +82,8 @@ TEST(KStringTest, CreatePermanentStringFromCString_overlong) {
     EXPECT_THAT(strlen(overlong), 2);
     const char16_t* expected = u"\xfffd\xfffd";
     EXPECT_THAT(std::char_traits<char16_t>::length(expected), 2);
-    checkContentsEquality(overlong, expected);
+
+    auto actual = CreatePermanentStringFromCString(overlong)->array();
+    checkContentsEquality(actual, expected);
+    FreePermanentStringForTests(actual);  // to prevent Address Sanitizer test failures, permanently allocated strings must be deallocated before test end
 }

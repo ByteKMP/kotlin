@@ -35,12 +35,12 @@ internal class BitcodeCompiler(
                     .execute()
 
     private fun targetTool(tool: String, vararg arg: String) {
-        val absoluteToolName = "${platform.absoluteTargetToolchain}/bin/$tool"
+        val absoluteToolName = "${platform.absolute(platform.hostString("llvm12"))}/bin/$tool"
         runTool(absoluteToolName, *arg)
     }
 
     private fun hostLlvmTool(tool: String, vararg arg: String) {
-        val absoluteToolName = "${platform.absoluteLlvmHome}/bin/$tool"
+        val absoluteToolName = "${platform.absolute(platform.hostString("llvm15"))}/bin/$tool"
         runTool(absoluteToolName, *arg)
     }
 
@@ -52,12 +52,7 @@ internal class BitcodeCompiler(
         }
         val flags = overrideClangOptions.takeIf(List<String>::isNotEmpty)
                 ?: mutableListOf<String>().apply {
-                    if (config.configuration.get(BinaryOptions.sanitizer) == SanitizerKind.HWADDRESS) {
-                        addNonEmpty(listOf("-cc1","-emit-obj", "-fsanitize=hwaddress", "-mllvm","-hwasan-globals=0", "-x","ir","-fno-emulated-tls"))
-                    }
-                    else {
-                        addNonEmpty(configurables.clangFlags)
-                    }
+                    addNonEmpty(configurables.clangFlags)
                     addNonEmpty(listOf("-triple", targetTriple.toString()))
                     if (configurables is ZephyrConfigurables) {
                         addNonEmpty(configurables.constructClangCC1Args())
@@ -71,8 +66,7 @@ internal class BitcodeCompiler(
                 }
         val bitcodePath = bitcodeFile.absoluteFile.normalize().path
         val objectPath = objectFile.absoluteFile.normalize().path
-        if (configurables is OhOsConfigurables ||
-                (configurables is AppleConfigurables && config.configuration.get(BinaryOptions.compileBitcodeWithXcodeLlvm) != false)) {
+        if (configurables is AppleConfigurables && config.configuration.get(BinaryOptions.compileBitcodeWithXcodeLlvm) == true) {
             targetTool("clang++", *flags.toTypedArray(), bitcodePath, "-o", objectPath)
         } else {
             hostLlvmTool("clang++", *flags.toTypedArray(), bitcodePath, "-o", objectPath)

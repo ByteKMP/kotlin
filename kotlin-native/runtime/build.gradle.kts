@@ -44,7 +44,19 @@ bitcode {
         }
 
         module("main") {
-            headersDirs.from("src/externalCallsChecker/common/cpp", "src/objcExport/cpp")
+            headersDirs.from(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            )
             sourceSets {
                 main {
                     // TODO: Split out out `base` module and merge it together with `main` into `runtime.bc`
@@ -85,7 +97,7 @@ bitcode {
                     if (sanitizer == SanitizerKind.THREAD) { "-O1" } else { "-O3" },
                     "-DKONAN_MI_MALLOC=1",
                     "-Wno-unknown-pragmas",
-//                    "-ftls-model=initial-exec",
+                    "-ftls-model=initial-exec",
                     "-Wno-unused-function",
                     "-Wno-error=atomic-alignment",
                     "-Wno-unused-parameter", /* for windows 32 */
@@ -102,7 +114,7 @@ bitcode {
                 else -> 32 // TODO(KT-66500): remove after the bootstrap
             }
             val useMachO = target.family.isAppleFamily
-            val useElf = target.family in listOf(Family.LINUX, Family.ANDROID, Family.OHOS)
+            val useElf = target.family in listOf(Family.LINUX, Family.ANDROID)
 
             sourceSets {
                 main {
@@ -122,7 +134,7 @@ bitcode {
                             "sort.c",
                             "state.c"
                     ))
-                    headersDirs.setFrom(srcRoot.dir("c/include"), "src/main/cpp")
+                    headersDirs.setFrom(srcRoot.dir("c/include"))
                 }
             }
 
@@ -151,10 +163,40 @@ bitcode {
             sourceSets {
                 main {}
             }
+            compilerArgs.add("-DKONAN_COMPILER_INTERFACE=1")
         }
 
         module("launcher") {
-            headersDirs.from(files("src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp"))
+            headersDirs.from(files(
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
+            sourceSets {
+                main {}
+            }
+        }
+
+        module("crt") {
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
             }
@@ -169,7 +211,19 @@ bitcode {
 
         module("common_alloc") {
             srcRoot.set(layout.projectDirectory.dir("src/alloc/common"))
-            headersDirs.from(files("src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp"))
+            headersDirs.from(files(
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
                 test {}
@@ -183,15 +237,66 @@ bitcode {
 
         module("std_alloc") {
             srcRoot.set(layout.projectDirectory.dir("src/alloc/std"))
-            headersDirs.from(files("src/alloc/common/cpp", "src/alloc/legacy/cpp", "src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/alloc/legacy/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
             }
         }
 
+        module("crt_alloc") {
+            srcRoot.set(layout.projectDirectory.dir("src/alloc/crt"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
+            sourceSets {
+                main {}
+                test {}
+                testFixtures {}
+            }
+
+        }
+
         module("custom_alloc") {
             srcRoot.set(layout.projectDirectory.dir("src/alloc/custom"))
-            headersDirs.from(files("src/alloc/common/cpp", "src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
                 test {}
@@ -209,7 +314,22 @@ bitcode {
 
         module("mimalloc_alloc") {
             srcRoot.set(layout.projectDirectory.dir("src/alloc/mimalloc"))
-            headersDirs.from(files("src/mimalloc/c/include", "src/alloc/common/cpp", "src/alloc/legacy/cpp", "src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp"))
+            headersDirs.from(files(
+                    "src/mimalloc/c/include",
+                    "src/alloc/common/cpp",
+                    "src/alloc/legacy/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
             }
@@ -219,7 +339,22 @@ bitcode {
 
         module("legacy_alloc") {
             srcRoot.set(layout.projectDirectory.dir("src/alloc/legacy"))
-            headersDirs.from(files("src/alloc/common/cpp", "src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src/",
+                    // for #include "common_interfaces/thread/thread_holder-inl.h" in ThreadData.hpp
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
                 test {}
@@ -273,7 +408,16 @@ bitcode {
         }
 
         module("test_support") {
-            headersDirs.from(files("src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp"))
+            headersDirs.from(files(
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 testFixtures {
                     inputFiles.include("**/*.cpp", "**/*.mm")
@@ -282,7 +426,20 @@ bitcode {
         }
 
         module("mm") {
-            headersDirs.from(files("src/alloc/common/cpp", "src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    // for #include "common_interfaces/thread/thread_holder-inl.h" in ThreadData.hpp
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
                 testFixtures {}
@@ -297,7 +454,20 @@ bitcode {
 
         module("common_gc") {
             srcRoot.set(layout.projectDirectory.dir("src/gc/common"))
-            headersDirs.from(files("src/alloc/common/cpp", "src/gcScheduler/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    // for #include "common_interfaces/thread/thread_holder-inl.h" in ThreadData.hpp
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
                 test {}
@@ -309,9 +479,44 @@ bitcode {
             testSupportModules.addAll("main", "mm", "noop_externalCallsChecker", "common_alloc", "custom_alloc", "noop_gc_custom", "common_gcScheduler", "manual_gcScheduler", "objc")
         }
 
+        module("cmc_gc") {
+            srcRoot.set(layout.projectDirectory.dir("src/gc/crt"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
+            sourceSets {
+                main {}
+            }
+        }
+
         module("noop_gc") {
             srcRoot.set(layout.projectDirectory.dir("src/gc/noop"))
-            headersDirs.from(files("src/alloc/common/cpp", "src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp", "src/alloc/legacy/cpp"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src/alloc/legacy/cpp",
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
             }
@@ -319,7 +524,21 @@ bitcode {
 
         module("noop_gc_custom") {
             srcRoot.set(layout.projectDirectory.dir("src/gc/noop"))
-            headersDirs.from(files("src/alloc/common/cpp", "src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp", "src/alloc/custom/cpp"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src/alloc/custom/cpp",
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
             }
@@ -329,7 +548,22 @@ bitcode {
 
         module("same_thread_ms_gc") {
             srcRoot.set(layout.projectDirectory.dir("src/gc/stms"))
-            headersDirs.from(files("src/alloc/common/cpp", "src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp", "src/alloc/legacy/cpp"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src/alloc/legacy/cpp",
+                    // for #include "common_interfaces/thread/thread_holder-inl.h" in ThreadData.hpp
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
                 test {}
@@ -343,7 +577,22 @@ bitcode {
 
         module("same_thread_ms_gc_custom") {
             srcRoot.set(layout.projectDirectory.dir("src/gc/stms"))
-            headersDirs.from(files("src/alloc/common/cpp", "src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp", "src/alloc/custom/cpp"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src/alloc/custom/cpp",
+                    // for #include "common_interfaces/thread/thread_holder-inl.h" in ThreadData.hpp
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
                 test {}
@@ -359,7 +608,22 @@ bitcode {
 
         module("pmcs_gc") {
             srcRoot.set(layout.projectDirectory.dir("src/gc/pmcs"))
-            headersDirs.from(files("src/alloc/common/cpp", "src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp", "src/alloc/legacy/cpp"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src/alloc/legacy/cpp",
+                    // for #include "common_interfaces/thread/thread_holder-inl.h" in ThreadData.hpp
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
                 test {}
@@ -373,7 +637,22 @@ bitcode {
 
         module("pmcs_gc_custom") {
             srcRoot.set(layout.projectDirectory.dir("src/gc/pmcs"))
-            headersDirs.from(files("src/alloc/common/cpp", "src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp", "src/alloc/custom/cpp"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src/alloc/custom/cpp",
+                    // for #include "common_interfaces/thread/thread_holder-inl.h" in ThreadData.hpp
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
                 test {}
@@ -389,7 +668,22 @@ bitcode {
 
         module("concurrent_ms_gc") {
             srcRoot.set(layout.projectDirectory.dir("src/gc/cms"))
-            headersDirs.from(files("src/alloc/common/cpp", "src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp", "src/alloc/legacy/cpp"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src/alloc/legacy/cpp",
+                    // for #include "common_interfaces/thread/thread_holder-inl.h" in ThreadData.hpp
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
                 test {}
@@ -403,7 +697,22 @@ bitcode {
 
         module("concurrent_ms_gc_custom") {
             srcRoot.set(layout.projectDirectory.dir("src/gc/cms"))
-            headersDirs.from(files("src/alloc/common/cpp", "src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp", "src/alloc/custom/cpp"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src/alloc/custom/cpp",
+                    // for #include "common_interfaces/thread/thread_holder-inl.h" in ThreadData.hpp
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
                 test {}
@@ -419,7 +728,20 @@ bitcode {
 
         module("common_gcScheduler") {
             srcRoot.set(layout.projectDirectory.dir("src/gcScheduler/common"))
-            headersDirs.from(files("src/alloc/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    // for #include "common_interfaces/thread/thread_holder-inl.h" in ThreadData.hpp
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
                 test {}
@@ -433,7 +755,20 @@ bitcode {
 
         module("manual_gcScheduler") {
             srcRoot.set(layout.projectDirectory.dir("src/gcScheduler/manual"))
-            headersDirs.from(files("src/alloc/common/cpp", "src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
             }
@@ -441,7 +776,21 @@ bitcode {
 
         module("adaptive_gcScheduler") {
             srcRoot.set(layout.projectDirectory.dir("src/gcScheduler/adaptive"))
-            headersDirs.from(files("src/alloc/common/cpp", "src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    // for #include "common_interfaces/thread/thread_holder-inl.h" in ThreadData.hpp
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
                 test {}
@@ -455,7 +804,21 @@ bitcode {
 
         module("aggressive_gcScheduler") {
             srcRoot.set(layout.projectDirectory.dir("src/gcScheduler/aggressive"))
-            headersDirs.from(files("src/alloc/common/cpp", "src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp"))
+            headersDirs.from(files(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    // for #include "common_interfaces/thread/thread_holder-inl.h" in ThreadData.hpp
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            ))
             sourceSets {
                 main {}
                 test {}
@@ -469,7 +832,21 @@ bitcode {
 
         module("impl_externalCallsChecker") {
             srcRoot.set(layout.projectDirectory.dir("src/externalCallsChecker/impl"))
-            headersDirs.from("src/alloc/common/cpp", "src/gcScheduler/common/cpp", "src/gc/common/cpp", "src/mm/cpp", "src/externalCallsChecker/common/cpp", "src/objcExport/cpp", "src/main/cpp")
+            headersDirs.from(
+                    "src/alloc/common/cpp",
+                    "src/gcScheduler/common/cpp",
+                    "src/gc/common/cpp",
+                    "src/mm/cpp",
+                    "src/externalCallsChecker/common/cpp",
+                    "src/objcExport/cpp",
+                    "src/main/cpp",
+                    // for #include "common_interfaces/thread/thread_holder-inl.h" in ThreadData.hpp
+                    "src",
+                    "../../third-party/common-rt",
+                    "../../third-party/common-rt/common_interfaces",
+                    "../../third-party/common-rt/libpandabase",
+                    "../../third-party/common-rt/third_party_bounds_checking_function/include"
+            )
             sourceSets {
                 main {}
             }

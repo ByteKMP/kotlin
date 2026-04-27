@@ -28,7 +28,6 @@ import org.jetbrains.kotlin.gradle.plugin.BuildEventsListenerRegistryHolder
 import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
 import org.jetbrains.kotlin.gradle.plugin.internal.state.TaskExecutionResults
 import org.jetbrains.kotlin.build.report.statistics.BuildStartParameters
-import org.jetbrains.kotlin.build.report.statistics.ByteKMPReportService
 import org.jetbrains.kotlin.build.report.statistics.StatTag
 import org.jetbrains.kotlin.buildtools.api.SourcesChanges
 import org.jetbrains.kotlin.gradle.report.BuildReportsService.Companion.getStartParameters
@@ -55,7 +54,6 @@ abstract class BuildMetricsService : BuildService<BuildMetricsService.Parameters
         val startParameters: Property<BuildStartParameters>
         val reportingSettings: Property<ReportingSettings>
         val httpService: Property<HttpReportService>
-        val byteKmpHttpService: Property<ByteKMPReportService>
 
         val projectDir: DirectoryProperty
         val label: Property<String?>
@@ -159,7 +157,6 @@ abstract class BuildMetricsService : BuildService<BuildMetricsService.Parameters
             startParameters = startParameters.get(),
             reportingSettings = reportingSettings.get(),
             httpService = httpService.orNull,
-            byteKmpService = byteKmpHttpService.get(),
             projectDir = projectDir.asFile.get(),
             label = label.orNull,
             projectName = projectName.get(),
@@ -178,9 +175,9 @@ abstract class BuildMetricsService : BuildService<BuildMetricsService.Parameters
 
             //do not need to collect metrics if there aren't consumers for this data
             val reportingSettings = reportingSettings(project)
-//            if (reportingSettings.buildReportOutputs.isEmpty()) {
-//                return null
-//            }
+            if (reportingSettings.buildReportOutputs.isEmpty()) {
+                return null
+            }
 
             val kotlinVersion = project.getKotlinPluginVersion()
 
@@ -199,7 +196,6 @@ abstract class BuildMetricsService : BuildService<BuildMetricsService.Parameters
                         )
                     )
                 }
-                it.parameters.byteKmpHttpService.set(ByteKMPReportService())
                 it.parameters.projectDir.set(project.layout.projectDirectory)
                 //init gradle tags for build scan and http reports
                 it.parameters.buildConfigurationTags.value(setupTags(project))

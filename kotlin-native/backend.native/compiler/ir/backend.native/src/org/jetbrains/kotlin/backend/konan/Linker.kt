@@ -58,13 +58,9 @@ internal class Linker(
         val includedBinariesLibraries = config.libraryToCache?.let { listOf(it.klib) }
                 ?: nativeDependencies.filterNot { config.cachedLibraries.isLibraryCached(it) }
         val includedBinaries = includedBinariesLibraries.map { (it as? KonanLibrary)?.includedPaths.orEmpty() }.flatten()
-        val nativeIncludedPaths = dependenciesTrackingResult.allNativeDependencies
-                .map { it.includedPaths }
-                .flatten()
-                .filter { it.endsWith(".${config.target.family.dynamicSuffix}") }
 
         val libraryProvidedLinkerFlags = dependenciesTrackingResult.allNativeDependencies.map { it.linkerOpts }.flatten()
-        return runLinker(outputFile, objectFiles, (includedBinaries + nativeIncludedPaths).distinct(), libraryProvidedLinkerFlags, caches)
+        return runLinker(outputFile, objectFiles, includedBinaries, libraryProvidedLinkerFlags, caches)
     }
 
     private fun asLinkerArgs(args: List<String>): List<String> {
@@ -140,7 +136,7 @@ internal class Linker(
                     when (config.produce) {
                         CompilerOutputKind.DYNAMIC_CACHE ->
                             listOf("-install_name", outputFiles.dynamicCacheInstallName)
-                        else -> listOf("-dead_strip")
+                        else -> listOf("")
                     }
                 } else {
                     emptyList()
@@ -150,20 +146,41 @@ internal class Linker(
         }
         File(executable).delete()
 
+        // TODO: Review
+        // TODO: fix on CMS
         // add dynamic libraries linker args from klib include dir.
         val linkerArgsForDynamicLibs = asLinkerArgs(config.target, includedBinaries)
 
-        val linkerArgs = asLinkerArgs(config.configuration.getNotNull(KonanConfigKeys.LINKER_ARGS)) +
+        var linkerArgs = asLinkerArgs(config.configuration.getNotNull(KonanConfigKeys.LINKER_ARGS)) +
                 caches.dynamic +
                 libraryProvidedLinkerFlags + additionalLinkerArgs +
                 linkerArgsForDynamicLibs
+
+        var libraries = linker.linkStaticLibraries(includedBinaries) + caches.static
+
+        if (config.allocationMode == AllocationMode.CRT || config.memoryManagerMode == MemoryManagerMode.RUNTIME_SWITCH) {
+            // TODO: refact this
+            val libcrt = System.getenv("LIBCRT_PATH")
+            // System.getenv("LIBCRT_RUNTIME_PATH")
+            println("libcrt=$libcrt")
+            if (libcrt != null) {
+                libraries += listOf("${libcrt}/libcrt.so")
+                linkerArgs += if (target.family.isAppleFamily) {
+                    listOf("-rpath", "$libcrt")
+                } else {
+                    listOf("-rpath=$libcrt", "-rpath=\$ORIGIN")
+                }
+            } else {
+                throw NotImplementedError("should be specify libcrt.so path by environment LIBCRT_PATH and LIBCRT_RUNTIME_PATH")
+            }
+        }
 
         return with(linker) {
             LinkerArguments(
                     tempFiles = tempFiles,
                     objectFiles = objectFiles,
                     executable = executable,
-                    libraries = linker.linkStaticLibraries(includedBinaries) + caches.static,
+                    libraries = libraries,
                     linkerArgs = linkerArgs,
                     optimize = optimize,
                     debug = debug,
@@ -185,9 +202,9 @@ internal fun runLinkerCommands(context: PhaseContext, commands: List<Command>, c
     val extraUserInfo = if (cachingInvolved)
         """
                     Please try to disable compiler caches and rerun the build. To disable compiler caches, add the following line to the gradle.properties file in the project's root directory:
-                        
+
                         kotlin.native.cacheKind.${context.config.target.presetName}=none
-                        
+
                     Also, consider filing an issue with full Gradle log here: https://kotl.in/issue
                     """.trimIndent()
     else null

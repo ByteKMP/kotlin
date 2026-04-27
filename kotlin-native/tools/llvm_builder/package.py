@@ -426,7 +426,7 @@ def main():
     setup_environment(args)
     temporary_llvm_repo = None
     if args.llvm_src is None:
-        temporary_llvm_repo = clone_llvm_repository(args.repo, args.branch, args.llvm_repo_destination, args.dry_run)
+#        temporary_llvm_repo = clone_llvm_repository(args.repo, args.branch, args.llvm_repo_destination, args.dry_run)
         args.llvm_src = temporary_llvm_repo
     final_dist = build_distribution(args)
     if args.pack:
@@ -434,7 +434,7 @@ def main():
         create_checksum_file(archive, f"{archive}.sha256")
     if not args.save_temporary_files and temporary_llvm_repo is not None and not args.dry_run:
         print(f"Removing temporary directory: {temporary_llvm_repo}")
-        shutil.rmtree(temporary_llvm_repo)
+#        shutil.rmtree(temporary_llvm_repo)
 
 
 if __name__ == "__main__":

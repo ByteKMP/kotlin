@@ -21,18 +21,18 @@ import org.jetbrains.benchmarksLauncher.Blackhole
 open class LocalObjectsBenchmark {
     //Benchmark
     fun localArray(): Int {
-        //val size = 48
-        //val array = IntArray(size)
-       // for (i in 1..size) {
-       //     array[i - 1] = i * 2
-       // }
-      //  var result = 0
-      //  for (i in 0 until size) {
-      //      result += array[i]
-      //  }
-      //  if (result > 10) {
-       //     return 1
-      //  }
+        val size = 48
+        val array = IntArray(size)
+        for (i in 1..size) {
+            array[i - 1] = i * 2
+        }
+        var result = 0
+        for (i in 0 until size) {
+            result += array[i]
+        }
+        if (result > 10) {
+            return 1
+        }
         return 2
     }
 }

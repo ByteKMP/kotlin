@@ -129,7 +129,8 @@ internal fun LlvmFunctionSignature(irFunction: IrFunction, contextUtils: Context
     require(!irFunction.isSuspend) { "Suspend functions should be lowered out at this point" }
 
     if (returnType.isObjectType)
-        parameterTypes.add(LlvmParamType(contextUtils.kObjHeaderPtrPtr))
+//        parameterTypes.add(LlvmParamType(contextUtils.kObjHeaderPtrPtr))
+        parameterTypes.add(LlvmParamType(contextUtils.kObjHeaderRefPtr)) 
 
     return LlvmFunctionSignature(
             returnType = returnType,
@@ -202,7 +203,8 @@ internal class LlvmFunctionProto(
 
     fun createLlvmFunction(context: Context, llvmModule: LLVMModuleRef): LlvmCallable {
         val function = LLVMAddFunction(llvmModule, name, signature.llvmFunctionType)!!
-        addDefaultLlvmFunctionAttributes(context, function, name, llvmModule.getSourceFilename())
+        LLVMSetGC(function, "kotlin-native")
+        addDefaultLlvmFunctionAttributes(context, function)
         addTargetCpuAndFeaturesAttributes(context, function)
         signature.addFunctionAttributes(function)
         LLVMSetLinkage(function, linkage)

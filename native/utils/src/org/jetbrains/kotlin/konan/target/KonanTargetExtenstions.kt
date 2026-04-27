@@ -17,9 +17,9 @@ fun KonanTarget.binaryFormat() = when (family) {
     Family.TVOS -> BinaryFormat.MACH_O
     Family.OSX -> BinaryFormat.MACH_O
     Family.ANDROID -> BinaryFormat.ELF
+    Family.OHOS -> BinaryFormat.ELF
     Family.LINUX -> BinaryFormat.ELF
     Family.MINGW -> BinaryFormat.PE_COFF
-    Family.OHOS -> BinaryFormat.ELF
 }
 
 fun KonanTarget.pointerBits() = when (architecture) {
@@ -38,6 +38,7 @@ fun KonanTarget.supportsMimallocAllocator(): Boolean =
         is KonanTarget.LINUX_ARM64 -> true
         is KonanTarget.LINUX_ARM32_HFP -> true
         is KonanTarget.ANDROID_X64 -> true
+         is KonanTarget.OHOS_ARM64 -> true
         is KonanTarget.ANDROID_ARM64 -> true
         is KonanTarget.IOS_ARM64 -> true
         is KonanTarget.IOS_X64 -> true
@@ -46,7 +47,6 @@ fun KonanTarget.supportsMimallocAllocator(): Boolean =
         is KonanTarget.WATCHOS_SIMULATOR_ARM64, is KonanTarget.WATCHOS_X64,
         is KonanTarget.TVOS_ARM64, is KonanTarget.TVOS_SIMULATOR_ARM64, is KonanTarget.TVOS_X64,
         is KonanTarget.ANDROID_X86, is KonanTarget.ANDROID_ARM32 -> false // aren't tested.
-        is KonanTarget.OHOS_ARM64 -> true
         else -> false
     }
 
@@ -64,6 +64,7 @@ fun KonanTarget.supportsCoreSymbolication(): Boolean =
                 KonanTarget.WATCHOS_X64, KonanTarget.WATCHOS_SIMULATOR_ARM64
         )
 
+//fun KonanTarget.supportsGccUnwind(): Boolean = family == Family.ANDROID || family == Family.LINUX
 fun KonanTarget.supportsGccUnwind(): Boolean = family == Family.ANDROID || family == Family.LINUX || family == Family.OHOS
 // MINGW_X64 target does not support GCC unwind, since its sysroot contains libgcc version < 12 having misfeature, see KT-49240
 fun KonanTarget.supportsWinAPIUnwind(): Boolean = this is KonanTarget.MINGW_X64
@@ -114,7 +115,6 @@ fun KonanTarget.supportedSanitizers(): List<SanitizerKind> =
     when(this) {
         is KonanTarget.LINUX_X64 -> listOf(SanitizerKind.ADDRESS)
         is KonanTarget.MACOS_X64 -> listOf(SanitizerKind.THREAD)
-        is KonanTarget.OHOS_ARM64 -> listOf(SanitizerKind.ADDRESS, SanitizerKind.HWADDRESS)
         // TODO: Enable ASAN on macOS. Currently there's an incompatibility between clang frontend version and clang_rt.asan version.
         // TODO: Enable TSAN on linux. Currently there's a link error between clang_rt.tsan and libstdc++.
         // TODO: Consider supporting mingw.

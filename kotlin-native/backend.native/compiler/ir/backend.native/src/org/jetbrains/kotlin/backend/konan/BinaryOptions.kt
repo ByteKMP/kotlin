@@ -15,6 +15,8 @@ import kotlin.properties.ReadOnlyProperty
 object BinaryOptions : BinaryOptionRegistry() {
     val runtimeAssertionsMode by option<RuntimeAssertsMode>()
 
+    val runtimeSwitchMemoryManager by booleanOption()
+
     val checkStateAtExternalCalls by booleanOption()
 
     val memoryModel by option<MemoryModel>()
@@ -88,8 +90,6 @@ object BinaryOptions : BinaryOptionRegistry() {
     val swiftExport by booleanOption()
 
     val genericSafeCasts by booleanOption()
-
-    val latin1Strings by booleanOption()
 }
 
 open class BinaryOption<T : Any>(

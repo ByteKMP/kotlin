@@ -1,0 +1,4 @@
+[submodule "common-runtime"]
+	path = third-party/common-rt
+	url = git@gitcode.com:MPCore/CFAS-commonRT.git
+	branch = cc-kotlin-dev

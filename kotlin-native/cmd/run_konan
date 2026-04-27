@@ -44,10 +44,6 @@ while [ $# -gt 0 ]; do
       TIMECMD=time
       shift
       ;;
-    --jdebug)
-      java_args="-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=*:5005"
-      shift
-      ;;
      *)
       konan_args[${#konan_args[@]}]=$1
       shift

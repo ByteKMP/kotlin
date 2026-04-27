@@ -424,10 +424,11 @@ internal class CodegenLlvmHelpers(private val generationState: NativeGenerationS
 
     private fun importRtFunction(name: String, returnsObjectType: Boolean = false) = importFunction(name, runtime.llvmModule, returnsObjectType)
 
-    val allocInstanceFunction = importRtFunction("AllocInstance", true)
-    val allocArrayFunction = importRtFunction("AllocArrayInstance", true)
+    val readHeapRefFunction = importRtFunction("ReadHeapRef")
+    val readVolatileHeapRefFunction = importRtFunction("ReadVolatileHeapRef")
+    val allocInstanceFunction = importRtFunction("AllocInstanceForCI", true)
+    val allocArrayFunction = importRtFunction("AllocArrayInstanceForCI", true)
     val initAndRegisterGlobalFunction = importRtFunction("InitAndRegisterGlobal")
-    val readRefFunction = importRtFunction("ReadRef")
     val updateHeapRefFunction = importRtFunction("UpdateHeapRef")
     val updateStackRefFunction = importRtFunction("UpdateStackRef")
     val updateReturnRefFunction = importRtFunction("UpdateReturnRef")
@@ -512,6 +513,42 @@ internal class CodegenLlvmHelpers(private val generationState: NativeGenerationS
     val Kotlin_intArrayGetElementAddress by lazyRtFunction
     val Kotlin_longArrayGetElementAddress by lazyRtFunction
 
+    val saveX28 by lazy { importRtFunction("SaveX28", false) }
+    val restoreX28 by lazy { importRtFunction("RestoreX28", false) }
+    val saveStackFrameR2KExportForCppRuntime by lazy { importRtFunction("SaveStackFrameR2KExportForCppRuntime", false) }
+    val restoreStackFrameN2KNativeToKotlin by lazy { importRtFunction("RestoreStackFrameR2KExportForCppRuntime", false) }
+
+    val saveStackFrameR2KInitGlobals by lazy { importRtFunction("SaveStackFrameR2KInitGlobals", false) }
+    val restoreStackFrameR2KInitGlobals by lazy { importRtFunction("RestoreStackFrameR2KInitGlobals", false) }
+
+    val saveStackFrameK2RK2X by lazy { importRtFunction("SaveStackFrameK2RK2X", false) }
+    val restoreStackFrameK2RK2X by lazy { importRtFunction("RestoreStackFrameK2RK2X", false) }
+
+    val saveStackFrameK2NNativeState by lazy { importRtFunction("SaveStackFrameK2NNativeState", false) }
+    val restoreStackFrameK2NNativeState by lazy { importRtFunction("RestoreStackFrameK2NNativeState", false) }
+
+    val saveStackFrameN2KBoxing by lazy { importRtFunction("SaveStackFrameN2KBoxing", false) }
+    val restoreStackFrameN2KBoxing by lazy { importRtFunction("RestoreStackFrameN2KBoxing", false) }
+
+    val saveStackFrameN2KDisposeStableRef by lazy { importRtFunction("SaveStackFrameN2KDisposeStableRef", false) }
+    val restoreStackFrameN2KDisposeStableRef by lazy { importRtFunction("RestoreStackFrameN2KDisposeStableRef", false) }
+
+    val saveStackFrameN2KIsInstance by lazy { importRtFunction("SaveStackFrameN2KIsInstance", false) }
+    val restoreStackFrameN2KIsInstance by lazy { importRtFunction("RestoreStackFrameN2KIsInstance", false) }
+
+    val saveStackFrameN2KUnboxing by lazy { importRtFunction("SaveStackFrameN2KUnboxing", false) }
+    val restoreStackFrameN2KUnboxing by lazy { importRtFunction("RestoreStackFrameN2KUnboxing", false) }
+
+    val saveStackFrameN2KClassInstance by lazy { importRtFunction("SaveStackFrameN2KClassInstance", false) }
+    val restoreStackFrameN2KClassInstance by lazy { importRtFunction("RestoreStackFrameN2KClassInstance", false) }
+
+    val saveStackFrameN2KEnumEntry by lazy { importRtFunction("SaveStackFrameN2KEnumEntry", false) }
+    val restoreStackFrameN2KEnumEntry by lazy { importRtFunction("RestoreStackFrameN2KEnumEntry", false) }
+
+    val saveStackFrameN2KCExport by lazy { importRtFunction("SaveStackFrameN2KCExport", false) }
+    val restoreStackFrameN2KCExport by lazy { importRtFunction("RestoreStackFrameN2KCExport", false) }
+    val restoreStackFrameN2KCExportCatch by lazy { importRtFunction("RestoreStackFrameN2KCExportCatch", false) }
+
     val usedFunctions = mutableListOf<LlvmCallable>()
     val usedGlobals = mutableListOf<LLVMValueRef>()
     val compilerUsedGlobals = mutableListOf<LLVMValueRef>()
@@ -545,20 +582,10 @@ internal class CodegenLlvmHelpers(private val generationState: NativeGenerationS
 
     fun structType(vararg types: LLVMTypeRef): LLVMTypeRef = structType(types.toList())
 
-    fun struct(vararg elements: ConstValue, packed: Boolean = false) =
-            Struct(structType(elements.map { it.llvmType }, packed), *elements)
+    fun struct(vararg elements: ConstValue) = Struct(structType(elements.map { it.llvmType }), *elements)
 
-    private fun structType(types: List<LLVMTypeRef>, packed: Boolean = false): LLVMTypeRef =
-            LLVMStructTypeInContext(llvmContext, types.toCValues(), types.size, if (packed) 1 else 0)!!
-
-    fun structTypeWithFlexibleArray(original: LLVMTypeRef, newSize: Int): LLVMTypeRef {
-        assert(LLVMGetTypeKind(original) == LLVMTypeKind.LLVMStructTypeKind) { "not a struct" }
-        val types = (0 until LLVMCountStructElementTypes(original)).mapTo(mutableListOf()) { LLVMStructGetTypeAtIndex(original, it) }
-        val array = types.last()
-        assert(LLVMGetTypeKind(array) == LLVMTypeKind.LLVMArrayTypeKind && LLVMGetArrayLength(array) == 0) { "not a flexible array" }
-        types[types.lastIndex] = LLVMArrayType(LLVMGetElementType(array), newSize)
-        return LLVMStructTypeInContext(llvmContext, types.toCValues(), types.size, LLVMIsPackedStruct(original))!!
-    }
+    private fun structType(types: List<LLVMTypeRef>): LLVMTypeRef =
+            LLVMStructTypeInContext(llvmContext, types.toCValues(), types.size, 0)!!
 
     fun constInt1(value: Boolean) = ConstInt1(this, value)
     fun constInt8(value: Byte) = ConstInt8(this, value)
@@ -635,6 +662,12 @@ internal class CodegenLlvmHelpers(private val generationState: NativeGenerationS
             "__cxa_end_catch",
             returnType = LlvmRetType(voidType),
             functionAttributes = listOf(LlvmFunctionAttribute.NoUnwind)
+    )
+
+    val cxaRethrowFunction = externalNativeRuntimeFunction(
+            "__cxa_rethrow",
+            returnType = LlvmRetType(voidType),
+            functionAttributes = listOf(LlvmFunctionAttribute.NoReturn)
     )
 
     private fun getSizeOfTypeInBits(type: LLVMTypeRef): Long {

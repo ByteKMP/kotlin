@@ -5,7 +5,6 @@ pluginManagement {
     includeBuild("../gradle-settings-conventions")
 
     repositories {
-        maven(url = "https://maven.byted.org/repository/android_public")
         maven(url = "https://maven.pkg.jetbrains.space/kotlin/p/kotlin/kotlin-dependencies")
         mavenCentral()
         google()

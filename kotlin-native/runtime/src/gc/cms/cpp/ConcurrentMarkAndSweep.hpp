@@ -26,8 +26,19 @@
 #include "Types.h"
 #include "Utils.hpp"
 
+#include "StackMap.hpp"
+#include "CompressedStackMap.hpp"
+
+#define ENABLE_LAZY_STACKMAP 1
+#if KONAN_LINUX || KONAN_OHOS
+extern "C" uint8_t __LLVM_StackMaps;
+#else
+extern "C" uint8_t _LLVM_StackMaps;
+#endif
+
 namespace kotlin {
 namespace gc {
+#define ENABLE_COMPERSSED_STACKMAP 1
 
 // TODO concurrent mark + concurrent sweep. The GC runs in a separate thread, finalizers run in another thread of their own.
 // TODO: Make marking run concurrently with Kotlin threads.
@@ -52,6 +63,7 @@ public:
         auto& commonThreadData() const noexcept { return threadData_; }
         auto& barriers() noexcept { return barriers_; }
         auto& mark() noexcept { return mark_; }
+        ConcurrentMarkAndSweep& gc() noexcept { return gc_; }
 
     private:
         friend ConcurrentMarkAndSweep;
@@ -78,6 +90,13 @@ public:
     }
 
     auto& mark() noexcept { return markDispatcher_; }
+#if ENABLE_LAZY_STACKMAP == 0
+#if ENABLE_COMPERSSED_STACKMAP
+    stackMap::StackMapBuilder &stackMap() noexcept { return compressStackMapBuilder_; }
+#else
+    stackMap::StackMap &stackMap() noexcept { return stackMap_; }
+#endif // ~ENABLE_COMPERSSED_STACKMAP
+#endif // ~ENABLE_LAZY_STACKMAP
 
 private:
     void mainGCThreadBody();
@@ -93,6 +112,13 @@ private:
     mark::ConcurrentMark markDispatcher_;
     ScopedThread mainThread_;
     std::vector<ScopedThread> auxThreads_;
+#if ENABLE_LAZY_STACKMAP == 0
+#if ENABLE_COMPERSSED_STACKMAP
+    stackMap::StackMapBuilder compressStackMapBuilder_;
+#else
+    stackMap::StackMap stackMap_;
+#endif // ~ENABLE_COMPERSSED_STACKMAP
+#endif // ~ENABLE_LAZY_STACKMAP
 };
 
 } // namespace gc

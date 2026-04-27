@@ -97,9 +97,6 @@ fun copyK2NativeCompilerArguments(from: K2NativeCompilerArguments, to: K2NativeC
     to.verifyBitCode = from.verifyBitCode
     to.verifyCompiler = from.verifyCompiler
     to.workerExceptionHandling = from.workerExceptionHandling
-    to.llvmProfdataPath = from.llvmProfdataPath
-    to.llvmProfdataDebugInfoPath = from.llvmProfdataDebugInfoPath
-    to.hotFunctionPercentage = from.hotFunctionPercentage
 
     return to
 }

@@ -10,7 +10,6 @@
 #include "Exceptions.h"
 #include "MemorySharedRefs.hpp"
 #include "Natives.h"
-#include "KString.h"
 
 #define touchType(type) type touch##type;
 #define touchFunction(function) void* touch##function() { return reinterpret_cast<void*>(&::function); }
@@ -29,17 +28,15 @@ touchType(AssociatedObjectTableRecord)
 
 touchType(ObjHeader)
 touchType(ArrayHeader)
-touchType(StringHeader)
 touchType(FrameOverlay)
 
 touchType(KRefSharedHolder)
 
-touchFunction(AllocInstance)
-touchFunction(AllocArrayInstance)
+touchFunction(AllocInstanceForCI)
+touchFunction(AllocArrayInstanceForCI)
 touchFunction(InitAndRegisterGlobal)
 touchFunction(UpdateHeapRef)
 touchFunction(UpdateStackRef)
-touchFunction(ReadRef)
 touchFunction(UpdateVolatileHeapRef)
 touchFunction(CompareAndSwapVolatileHeapRef)
 touchFunction(CompareAndSetVolatileHeapRef)
@@ -47,6 +44,8 @@ touchFunction(GetAndSetVolatileHeapRef)
 touchFunction(UpdateReturnRef)
 touchFunction(ZeroHeapRef)
 touchFunction(ZeroArrayRefs)
+touchFunction(ReadHeapRef)
+touchFunction(ReadVolatileHeapRef)
 
 touchFunction(EnterFrame)
 touchFunction(LeaveFrame)
@@ -93,6 +92,48 @@ touchFunction(Kotlin_processEmptyObjectInMark)
 touchFunction(Kotlin_arrayGetElementAddress)
 touchFunction(Kotlin_intArrayGetElementAddress)
 touchFunction(Kotlin_longArrayGetElementAddress)
+
+touchFunction(SaveStackFrameR2KExportForCppRuntime)
+touchFunction(RestoreStackFrameR2KExportForCppRuntime)
+
+touchFunction(SaveStackFrameR2KInitGlobals)
+touchFunction(RestoreStackFrameR2KInitGlobals)
+
+touchFunction(SaveStackFrameR2KGlobalInitAdapter)
+touchFunction(RestoreStackFrameR2KGlobalInitAdapter)
+
+touchFunction(SaveStackFrameR2KWorkerJob)
+touchFunction(RestoreStackFrameR2KWorkerJob)
+
+touchFunction(SaveStackFrameK2RK2X)
+touchFunction(RestoreStackFrameK2RK2X)
+
+touchFunction(SaveStackFrameK2NNativeState)
+touchFunction(RestoreStackFrameK2NNativeState)
+
+touchFunction(SaveStackFrameN2KBoxing)
+touchFunction(RestoreStackFrameN2KBoxing)
+
+touchFunction(SaveStackFrameN2KDisposeStableRef)
+touchFunction(RestoreStackFrameN2KDisposeStableRef)
+
+touchFunction(SaveStackFrameN2KIsInstance)
+touchFunction(RestoreStackFrameN2KIsInstance)
+
+touchFunction(SaveStackFrameN2KUnboxing)
+touchFunction(RestoreStackFrameN2KUnboxing)
+
+touchFunction(SaveStackFrameN2KClassInstance)
+touchFunction(RestoreStackFrameN2KClassInstance)
+
+touchFunction(SaveStackFrameN2KEnumEntry)
+touchFunction(RestoreStackFrameN2KEnumEntry)
+
+touchFunction(SaveStackFrameN2KCExport)
+touchFunction(RestoreStackFrameN2KCExport)
+touchFunction(RestoreStackFrameN2KCExportCatch)
+touchFunction(SaveX28)
+touchFunction(RestoreX28)
 
 #ifdef __cplusplus
 } // extern "C"

@@ -19,7 +19,7 @@ class K2NativeCompilerPerformanceManager : CommonCompilerPerformanceManager("Kot
      *
      * WARNING: not thread-safe!
      */
-    fun createChild(): CommonCompilerPerformanceManager {
+    internal fun createChild(): CommonCompilerPerformanceManager {
         return ChildCompilerPerformanceManager().also {
             children += it
         }

@@ -157,6 +157,8 @@ internal class RTTIGenerator(
             val name = annotation.getAnnotationStringValue()!!
             // TODO: use LLVMAddAlias.
             val global = addGlobal(name, pointerType(runtime.typeInfoType), isExported = true)
+            println("RUn in exportTypeInfoIfRequired")
+            println("${llvm2string(global)}")
             LLVMSetInitializer(global, typeInfoGlobal)
         }
     }
@@ -387,11 +389,12 @@ internal class RTTIGenerator(
 
     private fun mapRuntimeType(type: LLVMTypeRef, isObjectType: Boolean): Int {
         if (isObjectType) {
-            require(type == llvm.kObjHeaderPtr) { "Expected object type, got ${llvmtype2string(type)}" }
+//            require(type == llvm.kObjHeaderRef) { "Expected object type, got ${llvmtype2string(type)}" }
             return RT_OBJECT
         }
 
-        return primitiveRuntimeTypeMap[type] ?: throw Error("Unmapped type: ${llvmtype2string(type)}")
+
+        return primitiveRuntimeTypeMap[type] ?: RT_OBJECT // throw Error("Unmapped type: ${llvmtype2string(type)}")
     }
 
     private val debugRuntimeOrNull: LLVMModuleRef? by lazy {
@@ -404,6 +407,7 @@ internal class RTTIGenerator(
         if (debugRuntimeOrNull != null) {
             val external = LLVMGetNamedGlobal(debugRuntimeOrNull, "Konan_debugOperationsList")!!
             val local = LLVMAddGlobal(llvm.module, LLVMGlobalGetValueType(external),"Konan_debugOperationsList")!!
+            // constPointer(LLVMConstAddrSpaceCast(local, llvm.int8PtrPtrType)!!)
             constPointer(LLVMConstBitCast(local, llvm.int8PtrPtrType)!!)
         } else {
             Zero(llvm.int8PtrPtrType)

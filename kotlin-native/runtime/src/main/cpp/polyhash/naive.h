@@ -8,17 +8,11 @@
 
 #include <cstdint>
 
-template <typename It>
-inline int polyHash_naive(It begin, It end) {
+inline int polyHash_naive(int length, uint16_t const* str) {
     uint32_t res = 0;
-    while (begin != end)
-        res = res * 31 + static_cast<uint16_t>(*begin++);
+    for (int i = 0; i < length; ++i)
+        res = res * 31 + str[i];
     return res;
-}
-
-template <typename UnitType>
-inline int polyHash_naive(int length, UnitType const* str) {
-    return polyHash_naive(str, str + length);
 }
 
 #endif  // RUNTIME_POLYHASH_NAIVE_H

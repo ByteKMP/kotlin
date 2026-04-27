@@ -31,12 +31,14 @@
 #include "Natives.h"
 #include "Types.h"
 #include "std_support/CStdlib.hpp"
+#include "MemoryManagerSwitch.hpp"
 
 using namespace kotlin;
 
 extern "C" {
 
-KInt Kotlin_Any_hashCode(ObjHeader* thiz) {
+KInt Kotlin_CRT_GetOrSetHashCode(ObjHeader* thiz);
+KInt Kotlin_Any_hashCode(KConstRef thiz) {
   // NOTE: `Any?.identityHashCode()` is used in Blackhole implementations of both kotlinx-benchmark and
   //        K/N's own benchmarks. These usages rely on this being an intrinsic property of the object.
   //        So, calling `obj.identityHashCode()` should be seen by the optimizer as reading the entire
@@ -44,8 +46,11 @@ KInt Kotlin_Any_hashCode(ObjHeader* thiz) {
   //        it should be very cheap to call in order not to pollute the time measurements.
   // Here we will use different mechanism for stable hashcode, using meta-objects
   // if moving collector will be used.
-  //return reinterpret_cast<uintptr_t>(thiz);
-  return getHashCode(thiz);
+  return checkUseCRT<CheckMode::Fast>([=] {
+      return Kotlin_CRT_GetOrSetHashCode(const_cast<ObjHeader*>(thiz));
+  }, [=] {
+      return static_cast<KInt>(reinterpret_cast<uintptr_t>(thiz));
+  });
 }
 
 NO_INLINE OBJ_GETTER0(Kotlin_getCurrentStackTrace) {
@@ -67,8 +72,8 @@ NO_INLINE OBJ_GETTER0(Kotlin_getCurrentStackTrace) {
 
 NO_INLINE OBJ_GETTER0(Kotlin_getEmptyStackTrace) {
     ObjHolder resultHolder;
-    // 直接创建大小为0的数组，不收集任何堆栈信息。
-    ObjHeader* result = AllocArrayInstance(theNativePtrArrayTypeInfo, 0, resultHolder.slot());
+    // create a size 0 array, no any stack informations are collected.
+    ObjHeader *result = AllocArrayInstance(theNativePtrArrayTypeInfo, 0, resultHolder.slot());
     RETURN_OBJ(result);
 }
 
@@ -82,7 +87,7 @@ OBJ_GETTER(Kotlin_getStackTraceStrings, KConstRef stackTrace) {
     for (size_t index = 0; index < stackTraceStrings.size(); ++index) {
         ObjHolder holder;
         CreateStringFromCString(stackTraceStrings[index].c_str(), holder.slot());
-        UpdateHeapRef(ArrayAddressOfElementAt(strings->array(), index), holder.obj());
+        UpdateHeapRef(ArrayAddressOfElementAt(strings->array(), index), holder.obj(), strings);
     }
 
     RETURN_OBJ(strings);
@@ -125,7 +130,7 @@ void Kotlin_CPointer_CopyMemory(KNativePtr to, KNativePtr from, KInt count) {
 
 RUNTIME_NOTHROW RUNTIME_PURE KRef* Kotlin_arrayGetElementAddress(KRef array, KInt index) {
     ArrayHeader* arr = array->array();
-    RuntimeAssert(index >= 0 && static_cast<uint32_t>(index) < arr->count_, "Index %" PRId32 " must be in [0, %" PRIu32 ")", index, arr->count_); 
+    RuntimeAssert(index >= 0 && static_cast<uint32_t>(index) < arr->count_, "Index %" PRId32 " must be in [0, %" PRIu32 ")", index, arr->count_);
     return ArrayAddressOfElementAt(arr, index);
 }
 

@@ -80,6 +80,8 @@ abstract class BasicCompilation<A : TestCompilationArtifact>(
         // We use dev distribution for tests as it provides a full set of testing utilities,
         // which might not be available in user distribution.
         add("-Xllvm-variant=dev")
+        add("-Xbinary=gc=cms")
+//        add("-Xruntime-logs=gc=debug")
         addFlattened(binaryOptions.entries) { (name, value) -> listOf("-Xbinary=$name=$value") }
     }
 
@@ -94,9 +96,9 @@ abstract class BasicCompilation<A : TestCompilationArtifact>(
             // For LibraryCompilation any backend-related options are useless.
             // All this would "soon" change, when 1-stage testing would be stopped, and SourceBasedCompilation would have only one subclass:
             // LibraryCompilation. Three others (Executable, ObjCFramework, BinaryLibrary) would go to separate hierarchy: KLibBasedCompilation.
-            cacheMode.staticCacheForDistributionLibrariesRootDir
-                ?.takeIf { tryPassSystemCacheDirectory}
-                ?.let { cacheRootDir -> add("-Xcache-directory=$cacheRootDir") }
+            // cacheMode.staticCacheForDistributionLibrariesRootDir
+            //     ?.takeIf { tryPassSystemCacheDirectory}
+            //     ?.let { cacheRootDir -> add("-Xcache-directory=$cacheRootDir") }
             add(dependencies.uniqueCacheDirs) { libraryCacheDir -> "-Xcache-directory=${libraryCacheDir.path}" }
         }
     }

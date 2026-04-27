@@ -40,9 +40,8 @@ enum class Tag : int32_t {
     kBarriers = 8,
     kGCMark = 9,
     kGCScheduler = 10,
-    kMemoryDump = 11,
 
-    kEnumSize = 12
+    kEnumSize = 11
 };
 
 namespace internal {
@@ -70,7 +69,6 @@ inline const char* name(Tag tag) {
         case Tag::kBarriers: return "barriers";
         case Tag::kGCMark: return "gcMark";
         case Tag::kGCScheduler: return "gcScheduler";
-        case Tag::kMemoryDump: return "memoryDump";
 
         case Tag::kEnumSize: break;
     }
