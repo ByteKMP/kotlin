@@ -58,18 +58,6 @@ enum class StatTag(val readableString: String) {
     KOTLIN_1_AND_2("Kotlin language version 1 and 2"),
 }
 
-enum class BuildTargetTag(val readableString: String) {
-    KOTLIN_TARGET_ANDROID("kotlin target Android"),
-    KOTLIN_TARGET_ANDROID_NATIVE("kotlin target Android Native"),
-    KOTLIN_TARGET_APPLE("kotlin target Apple"),
-    KOTLIN_TARGET_OHOS("kotlin target Ohos"),
-    KOTLIN_TARGET_JS("kotlin target Js"),
-    KOTLIN_TARGET_LINUX("kotlin target Liunx"),
-    KOTLIN_TARGET_MACOS("kotlin target MacOS"),
-    KOTLIN_TARGET_MINGW("kotlin target mingw"),
-    KOTLIN_TARGET_JVM("kotlin target jvm"),
-}
-
 enum class BuildDataType {
     TASK_DATA,
     BUILD_DATA,
@@ -99,46 +87,6 @@ data class BuildFinishStatisticsData(
     val tags: Set<StatTag>,
     val gitBranch: String = "Unset",
 )
-
-data class BuildFinishSummaryData(
-    val projectName: String,
-    val startParameters: BuildStartParameters,
-    val buildUuid: String,
-    val label: String?,
-    val totalTime: Long,
-    val type: String = BuildDataType.BUILD_DATA.name,
-    val finishTime: Long,
-    val timestamp: String = formatter.format(finishTime),
-    val hostName: String = "Unset",
-    val tags: Set<BuildTargetTag>,
-    val gitBranch: String = "Unset",
-    val gitUser: String = "Unset",
-    val gitRepo: String = "Unset",
-    val hasError: Boolean,
-) {
-    fun toReportData(): ByteKMPReportService.ReportData {
-        return ByteKMPReportService.ReportData(
-            name = "ByteKmp.Build.Report",
-            duration = totalTime.toInt(),
-            status = if (hasError) 1 else 0,
-            value = 0,
-            extra = "",
-            extraData = mapOf(
-                "uuid" to buildUuid,
-                "timestamp" to timestamp,
-                "hostName" to hostName,
-                "gitBranch" to gitBranch,
-                "gitUser" to gitUser,
-                "gitRepo" to gitRepo,
-                "startTime"  to (finishTime - totalTime).toString(),
-                "finishTime" to finishTime.toString()
-            ),
-            tags = tags.map { it.readableString },
-            extraValue = mapOf(),
-            subEvents = emptyList(),
-        )
-    }
-}
 
 
 

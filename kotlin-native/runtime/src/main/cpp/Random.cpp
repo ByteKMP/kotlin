@@ -3,7 +3,6 @@
  * Use of this source code is governed by the Apache 2.0 license that can be found in the license/LICENSE.txt file.
  */
 
-#include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
 
@@ -37,7 +36,7 @@ void throwReadingRandomBytesFailed(const char* format, ...) {
     va_end(args);
 
     ObjHolder holder;
-    CreateStringFromUtf8(buffer.data(), buffer.size() - span.size(), holder.slot());
+    StringFromUtf8Buffer(buffer.data(), buffer.size() - span.size(), holder.slot());
     ThrowIllegalStateExceptionWithMessage(holder.obj());
 }
 #endif

@@ -10,6 +10,7 @@
 #include "ExternalRCRef.hpp"
 #include "ObjCBackRef.hpp"
 #include "StableRef.hpp"
+#include "MemoryManagerSwitch.hpp"
 
 using namespace kotlin;
 
@@ -29,6 +30,9 @@ template <ErrorPolicy errorPolicy>
 ObjHeader* KRefSharedHolder::ref() const {
     AssertThreadState(ThreadState::kRunnable);
     // ref_ may be null if created with initLocal.
+    // Under Moving GC, obj_ must be reloaded from stableref to keep to-space invariant
+    // Won't work if created with initLocal under ObjC interop.
+    checkUseCRT<CheckMode::Fast>([&] { obj_ = *(mm::StableRef::reinterpret(ref_)); });
     return obj_;
 }
 

@@ -574,12 +574,34 @@ fun main() {
                     provider<UseStandardTestCaseGroupProvider>(),
                 )
             ) {
-                model()
+                model(recursive = false)
             }
             testClass<AbstractNativeBlackBoxTest>(
                 suiteTestClassName = "FirNativeGCTestGenerated",
                 annotations = listOf(
                     *gc(),
+                    provider<UseStandardTestCaseGroupProvider>(),
+                    *frontendFir(),
+                )
+            ) {
+                model(recursive = false)
+            }
+        }
+        // CRT GC tests
+        testGroup("native/native.tests/tests-gen", "native/native.tests/testData/gc/crt") {
+            testClass<AbstractNativeBlackBoxTest>(
+                suiteTestClassName = "NativeCrtGCTestGenerated",
+                annotations = listOf(
+                    *crtGc(),
+                    provider<UseStandardTestCaseGroupProvider>(),
+                )
+            ) {
+                model()
+            }
+            testClass<AbstractNativeBlackBoxTest>(
+                suiteTestClassName = "FirNativeCrtGCTestGenerated",
+                annotations = listOf(
+                    *crtGc(),
                     provider<UseStandardTestCaseGroupProvider>(),
                     *frontendFir(),
                 )
@@ -748,6 +770,9 @@ private fun cinterfaceMode(mode: String = "V1") = annotation(
 )
 private fun gc() = arrayOf(
     annotation(Tag::class.java, "gc"),
+)
+private fun crtGc() = arrayOf(
+    annotation(Tag::class.java, "crt-gc"),
 )
 private fun stress() = arrayOf(
     annotation(Tag::class.java, "stress"),

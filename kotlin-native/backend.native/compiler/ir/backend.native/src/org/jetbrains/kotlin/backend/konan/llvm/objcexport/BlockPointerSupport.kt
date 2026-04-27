@@ -52,9 +52,11 @@ internal fun ObjCExportCodeGeneratorBase.generateBlockToKotlinFunctionConverter(
         } else {
             thisRef
         }
+
+        val typeInfoOrMetaPtrRaw = bitcast(pointerType(codegen.intPtrType), associatedObjectHolder)
         val blockPtr = callFromBridge(
                 llvm.Kotlin_ObjCExport_GetAssociatedObject,
-                listOf(associatedObjectHolder)
+                listOf(typeInfoOrMetaPtrRaw)
         )
 
         val invoke = loadBlockInvoke(blockPtr, bridge)
@@ -97,13 +99,13 @@ internal fun ObjCExportCodeGeneratorBase.generateBlockToKotlinFunctionConverter(
             objectBodyType,
             immutable = true
     )
-    val functionSig = LlvmFunctionSignature(codegen.kObjHeaderPtrReturnType, listOf(LlvmParamType(llvm.int8PtrType), LlvmParamType(codegen.kObjHeaderPtrPtr)))
+    val functionSig = LlvmFunctionSignature(codegen.kObjHeaderRefReturnType, listOf(LlvmParamType(llvm.int8PtrType), LlvmParamType(codegen.kObjHeaderPtrPtr)))
     return functionGenerator(
             functionSig.toProto("convertBlock${bridge.nameSuffix}", null, LLVMLinkage.LLVMInternalLinkage)
     ).generate {
         val blockPtr = param(0)
         ifThen(icmpEq(blockPtr, llvm.kNullInt8Ptr)) {
-            ret(kNullObjHeaderPtr)
+            ret(bitcast(codegen.kObjHeaderRef, kNullObjHeaderPtr))
         }
 
         val retainedBlockPtr = callFromBridge(retainBlock, listOf(blockPtr))
@@ -142,11 +144,13 @@ private fun FunctionGenerationContext.allocInstanceWithAssociatedObject(
         typeInfo: ConstPointer,
         associatedObject: LLVMValueRef,
         resultLifetime: Lifetime
-): LLVMValueRef = call(
+): LLVMValueRef {
+        val typeInfoOrMetaPtrRaw = bitcast(pointerType(codegen.intPtrType), typeInfo.llvm)
+        return call(
         llvm.Kotlin_ObjCExport_AllocInstanceWithAssociatedObject,
-        listOf(typeInfo.llvm, associatedObject),
-        resultLifetime
-)
+        listOf(typeInfoOrMetaPtrRaw, associatedObject),
+        resultLifetime)
+}
 
 private val BlockPointerBridge.blockType: BlockType
     get() = BlockType(numberOfParameters = this.numberOfParameters, returnsVoid = this.returnsVoid)
@@ -213,12 +217,13 @@ internal class BlockGenerator(private val codegen: CodeGenerator) {
         val srcBlockPtr = bitcast(pointerType(blockLiteralType), param(1))
         val srcRefHolder = structGep(blockLiteralType, srcBlockPtr, 1)
 
+        val typeInfoOrMetaPtrRaw = bitcast(llvm.int8PtrType, srcRefHolder)
         // Note: in current implementation copy helper is invoked only for stack-allocated blocks from the same thread,
         // so it is technically not necessary to check owner.
         // However this is not guaranteed by Objective-C runtime, so keep it suboptimal but reliable:
         val ref = call(
                 llvm.kRefSharedHolderRef,
-                listOf(srcRefHolder),
+                listOf(typeInfoOrMetaPtrRaw),
                 exceptionHandler = ExceptionHandler.Caller,
                 verbatim = true
         )
@@ -273,16 +278,18 @@ internal class BlockGenerator(private val codegen: CodeGenerator) {
             switchToRunnable = true
         }.generate {
             val blockPtr = bitcast(pointerType(blockLiteralType), param(0))
+            val typeInfoOrMetaPtrRaw = bitcast(llvm.int8PtrType, structGep(blockLiteralType, blockPtr, 1))
             val kotlinObject = call(
                     llvm.kRefSharedHolderRef,
-                    listOf(structGep(blockLiteralType, blockPtr, 1)),
+                    listOf(typeInfoOrMetaPtrRaw),
                     exceptionHandler = ExceptionHandler.Caller,
                     verbatim = true
             )
 
             val arguments = (1 .. blockType.numberOfParameters).map { index -> param(index) }
+            val newkotlinObject = bitcast(llvm.kObjHeaderRef, kotlinObject)
 
-            genBody(kotlinObject, arguments)
+            genBody(newkotlinObject, arguments)
         }
 
         return result.toConstPointer()

@@ -101,18 +101,6 @@ internal val ThreadSanitizerPhase = optimizationPipelinePass(
         pipeline = ::ThreadSanitizerPipeline,
 )
 
-internal val AddressSanitizerPhase = optimizationPipelinePass(
-        name = "AddressSanitizer",
-        description = "Prepare to run with address sanitizer",
-        pipeline = ::AddressSanitizerPipeline,
-)
-
-internal val HWAddressSanitizerPhase = optimizationPipelinePass(
-        name = "HWAddressSanitizer",
-        description = "Prepare to run with hwaddress sanitizer",
-        pipeline = ::HWAddressSanitizerPipeline,
-)
-
 internal val RemoveRedundantSafepointsPhase = createSimpleNamedCompilerPhase<BitcodePostProcessingContext, Unit>(
         name = "RemoveRedundantSafepoints",
         description = "Remove function prologue safepoints inlined to another function",
@@ -172,8 +160,7 @@ internal fun <T : BitcodePostProcessingContext> PhaseEngine<T>.runBitcodePostPro
         it.runPhase(LTOBitcodeOptimizationPhase, module)
         when (context.config.sanitizer) {
             SanitizerKind.THREAD -> it.runPhase(ThreadSanitizerPhase, module)
-            SanitizerKind.ADDRESS -> it.runPhase(AddressSanitizerPhase, module)
-            SanitizerKind.HWADDRESS -> it.runPhase(HWAddressSanitizerPhase, module)
+            SanitizerKind.ADDRESS -> context.reportCompilationError("Address sanitizer is not supported yet")
             null -> {}
         }
     }

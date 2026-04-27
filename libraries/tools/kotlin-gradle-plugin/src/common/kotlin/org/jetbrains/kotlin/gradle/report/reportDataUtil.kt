@@ -10,7 +10,6 @@ import org.gradle.tooling.events.task.TaskFinishEvent
 import org.gradle.tooling.events.task.TaskSkippedResult
 import org.gradle.tooling.events.task.TaskSuccessResult
 import org.jetbrains.kotlin.build.report.metrics.*
-import org.jetbrains.kotlin.build.report.statistics.BuildTargetTag
 import org.jetbrains.kotlin.build.report.statistics.StatTag
 import org.jetbrains.kotlin.buildtools.api.SourcesChanges
 import org.jetbrains.kotlin.gradle.report.data.BuildOperationRecord
@@ -199,53 +198,4 @@ private fun getLanguageVersionTag(languageVersion: KotlinVersion): StatTag {
         languageVersion < KotlinVersion.KOTLIN_2_0 -> StatTag.KOTLIN_1
         else -> StatTag.KOTLIN_2
     }
-}
-
-internal fun collectKMPTags(buildOperationRecords: Collection<BuildOperationRecord>): Set<BuildTargetTag> {
-    return buildOperationRecords.mapNotNull { buildOperationRecord ->
-        when {
-            // Jvm
-            buildOperationRecord.path.endsWith("Jvm") -> BuildTargetTag.KOTLIN_TARGET_JVM
-
-            // KotlinAndroid
-            buildOperationRecord.path.endsWith("KotlinAndroid") -> BuildTargetTag.KOTLIN_TARGET_ANDROID
-
-            // js
-            buildOperationRecord.path.endsWith("Js") -> BuildTargetTag.KOTLIN_TARGET_JS
-            buildOperationRecord.path.endsWith("WasmJs") -> BuildTargetTag.KOTLIN_TARGET_JS
-
-            // kotlin Native
-            buildOperationRecord.path.endsWith("LinuxArm32Hfp") -> BuildTargetTag.KOTLIN_TARGET_LINUX
-            buildOperationRecord.path.endsWith("LinuxArm64") -> BuildTargetTag.KOTLIN_TARGET_LINUX
-            buildOperationRecord.path.endsWith("LinuxX64") -> BuildTargetTag.KOTLIN_TARGET_LINUX
-            buildOperationRecord.path.endsWith("LinuxMips32") -> BuildTargetTag.KOTLIN_TARGET_LINUX
-
-            buildOperationRecord.path.endsWith("MacosArm64") -> BuildTargetTag.KOTLIN_TARGET_MACOS
-            buildOperationRecord.path.endsWith("MacosX64") -> BuildTargetTag.KOTLIN_TARGET_MACOS
-
-            buildOperationRecord.path.endsWith("MingwX86") -> BuildTargetTag.KOTLIN_TARGET_MINGW
-            buildOperationRecord.path.endsWith("MingwX64") -> BuildTargetTag.KOTLIN_TARGET_MINGW
-
-            buildOperationRecord.path.endsWith("AndroidNativeX64") -> BuildTargetTag.KOTLIN_TARGET_ANDROID_NATIVE
-            buildOperationRecord.path.endsWith("AndroidNativeX86") -> BuildTargetTag.KOTLIN_TARGET_ANDROID_NATIVE
-            buildOperationRecord.path.endsWith("AndroidNativeArm32") -> BuildTargetTag.KOTLIN_TARGET_ANDROID_NATIVE
-            buildOperationRecord.path.endsWith("AndroidNativeArm64") -> BuildTargetTag.KOTLIN_TARGET_ANDROID_NATIVE
-
-            buildOperationRecord.path.endsWith("IosArm32") -> BuildTargetTag.KOTLIN_TARGET_APPLE
-            buildOperationRecord.path.endsWith("IosArm64") -> BuildTargetTag.KOTLIN_TARGET_APPLE
-            buildOperationRecord.path.endsWith("IosX64") -> BuildTargetTag.KOTLIN_TARGET_APPLE
-            buildOperationRecord.path.endsWith("IosSimulatorArm64") -> BuildTargetTag.KOTLIN_TARGET_APPLE
-            buildOperationRecord.path.endsWith("WatchosArm32") -> BuildTargetTag.KOTLIN_TARGET_APPLE
-            buildOperationRecord.path.endsWith("WatchosX86") -> BuildTargetTag.KOTLIN_TARGET_APPLE
-            buildOperationRecord.path.endsWith("WatchosX64") -> BuildTargetTag.KOTLIN_TARGET_APPLE
-            buildOperationRecord.path.endsWith("WatchosSimulatorArm64") -> BuildTargetTag.KOTLIN_TARGET_APPLE
-            buildOperationRecord.path.endsWith("WatchosDeviceArm64") -> BuildTargetTag.KOTLIN_TARGET_APPLE
-            buildOperationRecord.path.endsWith("TvosArm64") -> BuildTargetTag.KOTLIN_TARGET_APPLE
-            buildOperationRecord.path.endsWith("TvosX64") -> BuildTargetTag.KOTLIN_TARGET_APPLE
-            buildOperationRecord.path.endsWith("TvosSimulatorArm64") -> BuildTargetTag.KOTLIN_TARGET_APPLE
-
-            buildOperationRecord.path.endsWith("OhosArm64") -> BuildTargetTag.KOTLIN_TARGET_OHOS
-            else -> null
-        }
-    }.toSet()
 }

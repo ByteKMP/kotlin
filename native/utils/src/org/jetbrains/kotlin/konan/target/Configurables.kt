@@ -57,9 +57,8 @@ interface Configurables : TargetableExternalStorage, RelocationModeFlags {
                 ?.let(TargetTriple.Companion::fromString)
                 ?: error("quadruple for $target is not set.")
 
-    val llvmHome get() = hostString("llvmHome")
-    val targetLlvmHome get() = targetString("llvmHome")
-    val llvmVersion get() = hostString("llvmVersion")
+    val llvmHome get() = hostTargetString("llvmHome") ?: hostString("llvmHome")
+    val llvmVersion get() = hostTargetString("llvmVersion") ?: hostString("llvmVersion")
     val libffiDir get() = hostString("libffiDir")
 
     val cacheableTargets get() = hostList("cacheableTargets")
@@ -69,9 +68,8 @@ interface Configurables : TargetableExternalStorage, RelocationModeFlags {
     val linkerOptimizationFlags get() = targetList("linkerOptimizationFlags")
     val linkerKonanFlags get() = targetList("linkerKonanFlags")
     val linkerNoDebugFlags get() = targetList("linkerNoDebugFlags")
-    val linkerDebugFlags get() = targetList("linkerDebugFlags")
     val linkerDynamicFlags get() = targetList("linkerDynamicFlags")
-    val targetSysRoot get() = targetString("targetSysRoot")
+    val targetSysRoot get() = hostTargetString("targetSysRoot") ?: targetString("targetSysRoot")
 
     // Notice: these ones are host-target.
     val targetToolchain get() = hostTargetString("targetToolchain")
@@ -79,12 +77,13 @@ interface Configurables : TargetableExternalStorage, RelocationModeFlags {
     val absoluteTargetSysRoot get() = absolute(targetSysRoot)
     val absoluteTargetToolchain get() = absolute(targetToolchain)
     val absoluteLlvmHome get() = absolute(llvmHome)
-    val absoluteTargetLlvmHome get() = absolute(targetLlvmHome)
+
     val targetCpu get() = targetString("targetCpu")
     val targetCpuFeatures get() = targetString("targetCpuFeatures")
     val llvmInlineThreshold get() = targetString("llvmInlineThreshold")
 
     val runtimeDefinitions get() = targetList("runtimeDefinitions")
+    fun absoluteLlvmHome(target: KonanTarget?): String = absoluteLlvmHome
 }
 
 interface ConfigurablesWithEmulator : Configurables {
@@ -132,18 +131,6 @@ interface GccConfigurables : Configurables, ClangFlags {
     val linkerGccFlags get() = targetList("linkerGccFlags")
 }
 
-interface OhOsConfigurables : Configurables, ClangFlags {
-    // don't use gcc
-    val dynamicLinker get() = targetString("dynamicLinker")!!
-    val abiSpecificLibraries get() = targetList("abiSpecificLibraries")
-    val crtFilesLocation get() = targetString("crtFilesLocation")!!
-
-    val linker get() = hostTargetString("linker")
-    val linkerHostSpecificFlags get() = hostTargetList("linkerHostSpecificFlags")
-    val absoluteLinker get() = absolute(linker)
-
-}
-
 interface AndroidConfigurables : Configurables, ClangFlags
 
 interface WasmConfigurables : Configurables, ClangFlags, LldFlags
@@ -151,4 +138,17 @@ interface WasmConfigurables : Configurables, ClangFlags, LldFlags
 interface ZephyrConfigurables : Configurables, ClangFlags {
     val boardSpecificClangFlags get() = targetList("boardSpecificClangFlags")
     val targetAbi get() = targetString("targetAbi")
+}
+
+interface OhosConfigurables : Configurables, ClangFlags {
+    val gccToolchain get() = targetString("gccToolchain")
+    val absoluteGccToolchain get() = absolute(gccToolchain)
+
+    val dynamicLinker get() = targetString("dynamicLinker")!!
+    val abiSpecificLibraries get() = targetList("abiSpecificLibraries")
+    val crtFilesLocation get() = targetString("crtFilesLocation")!!
+
+    val linker get() = hostTargetString("linker")
+    val linkerHostSpecificFlags get() = hostTargetList("linkerHostSpecificFlags")
+    val absoluteLinker get() = absolute(linker)
 }

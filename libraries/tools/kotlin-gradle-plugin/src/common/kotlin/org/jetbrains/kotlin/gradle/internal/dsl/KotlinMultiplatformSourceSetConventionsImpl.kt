@@ -58,10 +58,6 @@ internal object KotlinMultiplatformSourceSetConventionsImpl : KotlinMultiplatfor
 
     override val NamedDomainObjectContainer<KotlinSourceSet>.androidNativeTest by KotlinSourceSetConvention
 
-    override val NamedDomainObjectContainer<KotlinSourceSet>.ohosMain by KotlinSourceSetConvention
-
-    override val NamedDomainObjectContainer<KotlinSourceSet>.ohosTest by KotlinSourceSetConvention
-
     // endregion
 
     // region Non-Native Source Set Accessors

@@ -27,7 +27,7 @@ public:
     };
 
     struct Value {
-        ObjHeader** object;
+        ObjHeader*& object;
         Source source;
 
         bool operator==(const Value& rhs) const noexcept { return object == rhs.object && source == rhs.source; }
@@ -50,6 +50,14 @@ public:
 
         bool operator==(const Iterator& rhs) const noexcept;
         bool operator!=(const Iterator& rhs) const noexcept { return !(*this == rhs); }
+
+        ShadowStack::Iterator GetStackIterator() {
+            return stackIterator_;
+        }
+
+        bool IsStackIterator() const {
+            return (phase_ == Phase::kStack);
+        }
 
     private:
         enum class Phase {
@@ -88,7 +96,7 @@ public:
     };
 
     struct Value {
-        ObjHeader* object;
+        ObjHeader* &object;
         Source source;
 
         bool operator==(const Value& rhs) const noexcept { return object == rhs.object && source == rhs.source; }

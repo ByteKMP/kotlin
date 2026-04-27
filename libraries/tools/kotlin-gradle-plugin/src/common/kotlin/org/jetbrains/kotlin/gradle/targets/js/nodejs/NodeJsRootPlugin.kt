@@ -312,16 +312,10 @@ open class NodeJsRootPlugin : Plugin<Project> {
     companion object {
         const val TASKS_GROUP_NAME: String = "nodeJs"
 
-        @Synchronized
         fun apply(rootProject: Project): NodeJsRootExtension {
             check(rootProject == rootProject.rootProject)
-            val existExtension = rootProject.extensions.findByName(NodeJsRootExtension.EXTENSION_NAME)
-            if (existExtension != null) {
-                return existExtension as NodeJsRootExtension
-            } else {
-                rootProject.plugins.apply(NodeJsRootPlugin::class.java)
-                return rootProject.extensions.getByName(NodeJsRootExtension.EXTENSION_NAME) as NodeJsRootExtension
-            }
+            rootProject.plugins.apply(NodeJsRootPlugin::class.java)
+            return rootProject.extensions.getByName(NodeJsRootExtension.EXTENSION_NAME) as NodeJsRootExtension
         }
 
         val Project.kotlinNodeJsExtension: NodeJsRootExtension

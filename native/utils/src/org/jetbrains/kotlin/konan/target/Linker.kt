@@ -179,6 +179,74 @@ class AndroidLinker(targetProperties: AndroidConfigurables)
     }
 }
 
+class OhosLinker(targetProperties: OhosConfigurables) : LinkerFlags(targetProperties), OhosConfigurables by targetProperties {
+
+    private val specificLibs = abiSpecificLibraries.map { "-L${absoluteTargetSysRoot}/$it" }
+    private val ar = if (HostManager.hostIsLinux) {
+        "$absoluteTargetToolchain/bin/ar"
+    } else {
+        "$absoluteTargetToolchain/bin/llvm-ar"
+    }
+
+    override val useCompilerDriverAsLinker: Boolean get() = true
+
+    override fun filterStaticLibraries(binaries: List<String>) = binaries.filter { it.isUnixStaticLib }
+
+    override fun LinkerArguments.finalLinkCommands(): List<Command> {
+        require(sanitizer == null) {
+            "Sanitizers are unsupported"
+        }
+        if (kind == LinkerOutputKind.STATIC_LIBRARY)
+            return staticGnuArCommands(ar, executable, objectFiles, libraries)
+
+        val dynamic = kind == LinkerOutputKind.DYNAMIC_LIBRARY
+        val targetToolchain = absoluteTargetToolchain
+        val crtPrefix = "$absoluteTargetSysRoot/$crtFilesLocation"
+        // TODO: Can we extract more to the konan.configurables?
+        return listOf(Command(absoluteLinker).apply {
+            +"--sysroot=${absoluteTargetSysRoot}"
+            +"-export-dynamic"
+            +"-z"
+            +"relro"
+            +"--build-id"
+            +"--eh-frame-hdr"
+            +"-dynamic-linker"
+            +dynamicLinker
+            linkerHostSpecificFlags.forEach { +it }
+            +"-o"
+            +executable
+            +"$crtPrefix/Scrt1.o"
+            +"$crtPrefix/crti.o"
+            +"$crtPrefix/crtn.o"
+            +"--hash-style=gnu"
+            +"-L${targetToolchain}/lib/aarch64-linux-ohos"
+            +"-L${targetToolchain}/lib/aarch64-linux-ohos/c++"
+            +specificLibs
+            if (optimize) +linkerOptimizationFlags
+            if (!debug) +linkerNoDebugFlags
+            if (dynamic) +linkerDynamicFlags
+            if (dynamic) +"--soname=${File(executable).name}"
+            +objectFiles
+            +libraries
+            +linkerArgs
+            +linkerKonanFlags
+            when (sanitizer) {
+                null -> {}
+                SanitizerKind.ADDRESS -> {
+                    +"-lrt"
+                    +provideCompilerRtLibrary("asan")!!
+                    +provideCompilerRtLibrary("asan_cxx")!!
+                }
+                SanitizerKind.THREAD -> {
+                    +"-lrt"
+                    +provideCompilerRtLibrary("tsan")!!
+                    +provideCompilerRtLibrary("tsan_cxx")!!
+                }
+            }
+        })
+    }
+}
+
 class MacOSBasedLinker(targetProperties: AppleConfigurables)
     : LinkerFlags(targetProperties), AppleConfigurables by targetProperties {
 
@@ -291,8 +359,6 @@ class MacOSBasedLinker(targetProperties: AppleConfigurables)
                 null -> {}
                 SanitizerKind.ADDRESS -> +provideCompilerRtLibrary("asan", isDynamic=true)!!
                 SanitizerKind.THREAD -> +provideCompilerRtLibrary("tsan", isDynamic=true)!!
-                SanitizerKind.HWADDRESS -> +provideCompilerRtLibrary("hwasan", isDynamic=true)!!
-
             }
         }
 
@@ -444,124 +510,6 @@ class GccBasedLinker(targetProperties: GccConfigurables)
                     +provideCompilerRtLibrary("tsan")!!
                     +provideCompilerRtLibrary("tsan_cxx")!!
                 }
-                SanitizerKind.HWADDRESS -> {
-                    +"-lrt"
-                    +provideCompilerRtLibrary("hwasan")!!
-                    +provideCompilerRtLibrary("hwasan_cxx")!!
-                }
-            }
-        })
-    }
-}
-
-class OhosBasedLinker(targetProperties: OhOsConfigurables)
-    : LinkerFlags(targetProperties), OhOsConfigurables by targetProperties {
-
-    private val ar = if (HostManager.hostIsLinux) {
-        "$absoluteTargetToolchain/bin/ar"
-    } else {
-        "$absoluteTargetToolchain/bin/llvm-ar"
-    }
-
-    private val specificLibs = abiSpecificLibraries.map { "-L${absoluteTargetSysRoot}/$it" }
-
-    override fun provideCompilerRtLibrary(libraryName: String, isDynamic: Boolean): String? {
-        require(!isDynamic) {
-            "Dynamic compiler rt librares are unsupported"
-        }
-        val targetSuffix = when (target) {
-            KonanTarget.LINUX_X64 -> "x86_64"
-            KonanTarget.OHOS_ARM64 -> ""
-            else -> error("$target is not supported.")
-        }
-        val dir = File("$absoluteTargetLlvmHome/lib/clang/").listFiles.firstOrNull()?.absolutePath
-        return if (dir != null) {
-            when (target) {
-                KonanTarget.OHOS_ARM64 -> "$dir/lib/aarch64-linux-ohos/libclang_rt.$libraryName.a"
-                else -> "$dir/lib/linux/libclang_rt.$libraryName-$targetSuffix.a"
-            }
-        } else null
-    }
-
-    override fun filterStaticLibraries(binaries: List<String>) = binaries.filter { it.isUnixStaticLib }
-
-    private fun ohosStaticGnuArCommands(ar: String, executable: ExecutableFile,
-                                        objectFiles: List<ObjectFile>, libraries: List<String>) = when {
-        HostManager.hostIsLinux || HostManager.hostIsMac -> listOfNotNull(
-            Command(ar, "rcs", executable).apply {
-                +objectFiles
-            },
-            if (libraries.isNotEmpty()) Command("/bin/sh", "-c").apply {
-                +"printf 'create $executable\\naddlib $executable\\n${libraries.map { "addlib $it" }.joinToString("\\n")}\\nsave\\nend' | $ar -M"
-            } else null)
-        else -> TODO("Unsupported host ${HostManager.host}")
-    }
-
-    override fun LinkerArguments.finalLinkCommands(): List<Command> {
-        if (kind == LinkerOutputKind.STATIC_LIBRARY) {
-            require(sanitizer == null) {
-                "Sanitizers are unsupported"
-            }
-            return ohosStaticGnuArCommands(ar, executable, objectFiles, libraries)
-        }
-//        require(kind == LinkerOutputKind.DYNAMIC_LIBRARY) {
-//            "OHOS only support Dynamic library"
-//        }
-        val dynamic = true
-//        val crtPrefix = "$absoluteTargetSysRoot/$crtFilesLocation"
-        // TODO: Can we extract more to the konan.configurables?
-        return listOf(Command(absoluteLinker).apply {
-            +"--sysroot=${absoluteTargetToolchain}"
-            +"-export-dynamic"
-            +"-z"
-            +"relro"
-            +"--build-id"
-            +"--eh-frame-hdr"
-            +"-dynamic-linker"
-            +dynamicLinker
-            linkerHostSpecificFlags.forEach { +it }
-            +"-o"
-            +executable
-//            if (!dynamic) +"$crtPrefix/crt1.o"
-//            +"$crtPrefix/crti.o"
-//            +if (dynamic) "$libGcc/crtbeginS.o" else "$libGcc/crtbegin.o"
-//            +"-L$libGcc"
-            +"-L${absoluteTargetToolchain}/lib/clang/15.0.4/lib/aarch64-linux-ohos"
-            +"-L${absoluteTargetToolchain}/lib/aarch64-linux-ohos"
-            +"-L${absoluteTargetToolchain}/lib/aarch64-linux-ohos/c++"
-            +"--hash-style=gnu"
-            +specificLibs
-            if (optimize) +linkerOptimizationFlags
-            if (debug) +linkerDebugFlags
-            if (!debug) +linkerNoDebugFlags
-            if (dynamic) +linkerDynamicFlags
-            +objectFiles
-            +libraries
-            +linkerArgs
-            // See explanation about `-u__llvm_profile_runtime` here:
-            // https://github.com/llvm/llvm-project/blob/21e270a479a24738d641e641115bce6af6ed360a/llvm/lib/Transforms/Instrumentation/InstrProfiling.cpp#L930
-            +linkerKonanFlags
-//            +linkerGccFlags
-//            +if (dynamic) "$libGcc/crtendS.o" else "$libGcc/crtend.o"
-//            +"$crtPrefix/crtn.o"
-            +"${absoluteTargetToolchain}/lib/clang/15.0.4/lib/aarch64-linux-ohos/clang_rt.crtend.o"
-            when (sanitizer) {
-                null -> {}
-                SanitizerKind.ADDRESS -> {
-                    +"-lrt"
-                    +provideCompilerRtLibrary("asan")!!
-                    +provideCompilerRtLibrary("asan_cxx")!!
-                }
-                SanitizerKind.THREAD -> {
-                    +"-lrt"
-                    +provideCompilerRtLibrary("tsan")!!
-                    +provideCompilerRtLibrary("tsan_cxx")!!
-                }
-                SanitizerKind.HWADDRESS -> {
-                    +"-lrt"
-                    +provideCompilerRtLibrary("hwasan")!!
-                    +provideCompilerRtLibrary("hwasan_cxx")!!
-                }
             }
         })
     }
@@ -711,9 +659,9 @@ fun linker(configurables: Configurables): LinkerFlags =
             is GccConfigurables -> GccBasedLinker(configurables)
             is AppleConfigurables -> MacOSBasedLinker(configurables)
             is AndroidConfigurables-> AndroidLinker(configurables)
+            is OhosConfigurables -> OhosLinker(configurables)
             is MingwConfigurables -> MingwLinker(configurables)
             is WasmConfigurables -> WasmLinker(configurables)
             is ZephyrConfigurables -> ZephyrLinker(configurables)
-            is OhOsConfigurables -> OhosBasedLinker(configurables)
             else -> error("Unexpected target: ${configurables.target}")
         }

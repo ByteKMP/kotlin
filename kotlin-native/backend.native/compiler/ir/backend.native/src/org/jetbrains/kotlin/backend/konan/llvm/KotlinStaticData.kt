@@ -16,6 +16,7 @@ private fun ConstPointer.addBits(llvm: CodegenLlvmHelpers, type: LLVMTypeRef, bi
     // Only pointer arithmetic via GEP works on constant pointers in LLVM.
     val withBits = LLVMConstGEP2(llvm.int8Type, rawPtr, cValuesOf(llvm.int32(bits)), 1)!!
     val withType = LLVMConstBitCast(withBits, type)!!
+//    val withType = LLVMConstAddrSpaceCast(withBits, type)!!
     return constPointer(withType)
 }
 
@@ -37,38 +38,13 @@ internal class KotlinStaticData(override val generationState: NativeGenerationSt
         return Struct(runtime.arrayHeaderType, permanentTag(typeInfo), llvm.constInt32(length))
     }
 
-    private fun createConstant(value: ConstValue): ConstPointer {
-        val global = placeGlobal("", value)
-        global.setUnnamedAddr(true)
-        global.setConstant(true)
-        // value should be of struct type with first element having the object/array header layout
-        return global.pointer.getElementPtr(llvm, global.type, 0).bitcast(kObjHeaderPtr)
-    }
+//    private fun createRef(objHeaderPtr: ConstPointer) = objHeaderPtr.bitcast(kObjHeaderPtr)
+    private fun createRef(objHeaderPtr: ConstPointer) = objHeaderPtr.addrbitcast(kObjHeaderRef)
 
     private fun createKotlinStringLiteral(value: String): ConstPointer {
-        val (encodingFlag, encoded) = if (generationState.config.latin1Strings && value.all { it.code in 0..255 }) {
-            // Technically it's not *really* Latin-1 because real Latin-1 has unassigned codepoints,
-            // so `toByteArray(Charsets.ISO_8859_1)` does not produce the same result - it can replace
-            // some of the characters with placeholders.
-            1 to ByteArray(value.length) { value[it].code.toByte() } + ByteArray(2) { 0 }
-        } else {
-            // And here it's technically not always UTF-16 either because we could have unpaired surrogates,
-            // so `toByteArray(Charsets.UTF_16{LE,BE})` is also wrong...
-            val high = if (runtime.isBigEndian) 0 else 1
-            0 to ByteArray(value.length * 2) { (value[it / 2].code shr if (it % 2 == high) 8 else 0).toByte() } + ByteArray(2) { 0 }
-        }
-        val data = encoded + ByteArray(encoded.size % 2) { 0 }
-        val hashCode = value.hashCode()
-        val header = Struct(
-                llvm.structTypeWithFlexibleArray(runtime.stringHeaderType, data.size),
-                permanentTag(context.symbols.string.owner.typeInfoPtr), // equivalent to CharArray
-                llvm.constInt32((runtime.stringHeaderExtraSize + data.size - 2) / 2), // array size in Chars
-                llvm.constInt32(hashCode),
-                // flags = HASHCODE_IS_ZERO or IGNORE_LAST_BYTE or (encoding shl ENCODING_OFFSET)
-                llvm.constInt16(((if (hashCode == 0) 1 else 0) or (2 * ((encoded.size - 2) % 2)) or (encodingFlag shl 12)).toShort()),
-                ConstArray(llvm.int8Type, data.map(llvm::constInt8))
-        )
-        return createConstant(header)
+        val elements = value.toCharArray().map(llvm::constChar16)
+        val objRef = createConstKotlinArray(context.ir.symbols.string.owner, elements)
+        return objRef
     }
 
     fun kotlinStringLiteral(value: String) = stringLiterals.getOrPut(value) { createKotlinStringLiteral(value) }
@@ -77,14 +53,48 @@ internal class KotlinStaticData(override val generationState: NativeGenerationSt
             createConstKotlinArray(arrayClass, elements.map { constValue(it) }).llvm
 
     fun createConstKotlinArray(arrayClass: IrClass, elements: List<ConstValue>): ConstPointer {
-        val arrayHeader = arrayHeader(arrayClass.typeInfoPtr, elements.size)
+        val typeInfo = arrayClass.typeInfoPtr
+
+        val bodyElementType: LLVMTypeRef = elements.firstOrNull()?.llvmType ?: llvm.int8Type
+        var newelements = elements.toMutableList()
+        val bodyElementTypeKind = LLVMGetTypeKind(bodyElementType)
+        for (i in 0 until newelements.size) {
+            val element = newelements[i]
+            val elementTypeKind = LLVMGetTypeKind(element.llvmType)
+            if (elementTypeKind == LLVMTypeKind.LLVMPointerTypeKind && bodyElementTypeKind == LLVMTypeKind.LLVMPointerTypeKind) {
+                val bodyElementTypeKindAddrspace = LLVMGetPointerAddressSpace(bodyElementType)
+                val elementTypeKindAddrspace = LLVMGetPointerAddressSpace(element.llvmType)
+                if (bodyElementTypeKindAddrspace != elementTypeKindAddrspace) {
+                    newelements[i] = constPointer(LLVMConstAddrSpaceCast(element.llvm, bodyElementType)!!)
+                }
+            }
+        }
+
         // (use [0 x i8] as body if there are no elements)
-        val arrayBody = ConstArray(elements.firstOrNull()?.llvmType ?: llvm.int8Type, elements)
-        return createConstant(llvm.struct(arrayHeader, arrayBody))
+        val arrayBody = ConstArray(bodyElementType, newelements)
+
+        val compositeType = llvm.structType(runtime.arrayHeaderType, arrayBody.llvmType)
+
+        val global = this.createGlobal(compositeType, "")
+
+        val objHeaderPtr = global.pointer.getElementPtr(llvm, compositeType, 0)
+        val arrayHeader = arrayHeader(typeInfo, elements.size)
+
+        global.setInitializer(Struct(compositeType, arrayHeader, arrayBody))
+        global.setConstant(true)
+        global.setUnnamedAddr(true)
+
+        return createRef(objHeaderPtr)
     }
 
     fun createConstKotlinObject(type: IrClass, vararg fields: ConstValue): ConstPointer {
-        return createConstant(createConstKotlinObjectBody(type, *fields))
+        val global = this.placeGlobal("", createConstKotlinObjectBody(type, *fields))
+        global.setUnnamedAddr(true)
+        global.setConstant(true)
+
+        val objHeaderPtr = global.pointer.bitcast(llvm.runtime.objHeaderPtrType)
+
+        return createRef(objHeaderPtr)
     }
 
     fun createConstKotlinObjectBody(type: IrClass, vararg fields: ConstValue): ConstValue {
@@ -101,7 +111,7 @@ internal class KotlinStaticData(override val generationState: NativeGenerationSt
         }
         val global = this.placeGlobal(kind.llvmName, objHeader, isExported = true)
         global.setConstant(true)
-        return global.pointer
+        return createRef(global.pointer)
     }
 
     fun unique(kind: UniqueKind): ConstPointer {
@@ -110,7 +120,7 @@ internal class KotlinStaticData(override val generationState: NativeGenerationSt
             UniqueKind.EMPTY_ARRAY -> context.ir.symbols.array.owner
         }
         return if (isExternal(descriptor)) {
-            constPointer(importGlobal(kind.llvmName, runtime.objHeaderType, descriptor))
+            createRef(constPointer(importGlobal(kind.llvmName, runtime.objHeaderType, descriptor)))
         } else {
             generationState.llvmDeclarations.forUnique(kind).pointer
         }

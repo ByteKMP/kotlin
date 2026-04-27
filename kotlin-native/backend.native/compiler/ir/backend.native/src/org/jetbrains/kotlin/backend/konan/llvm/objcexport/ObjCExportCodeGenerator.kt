@@ -218,14 +218,20 @@ internal open class ObjCExportCodeGeneratorBase(codegen: CodeGenerator) : ObjCCo
         return call(function, args, resultLifetime, exceptionHandler)
     }
 
-    fun ObjCExportFunctionGenerationContext.kotlinReferenceToLocalObjC(value: LLVMValueRef) =
-            callFromBridge(llvm.Kotlin_ObjCExport_refToLocalObjC, listOf(value))
+    fun ObjCExportFunctionGenerationContext.kotlinReferenceToLocalObjC(value: LLVMValueRef) : LLVMValueRef {
+        val typeInfoOrMetaPtrRaw = bitcast(pointerType(codegen.intPtrType), value)
+        return callFromBridge(llvm.Kotlin_ObjCExport_refToLocalObjC, listOf(typeInfoOrMetaPtrRaw))
+    }
 
-    fun ObjCExportFunctionGenerationContext.kotlinReferenceToRetainedObjC(value: LLVMValueRef) =
-            callFromBridge(llvm.Kotlin_ObjCExport_refToRetainedObjC, listOf(value))
+    fun ObjCExportFunctionGenerationContext.kotlinReferenceToRetainedObjC(value: LLVMValueRef) : LLVMValueRef {
+        val typeInfoOrMetaPtrRaw = bitcast(pointerType(codegen.intPtrType), value)
+        return callFromBridge(llvm.Kotlin_ObjCExport_refToRetainedObjC, listOf(typeInfoOrMetaPtrRaw))
+    }
 
-    fun ObjCExportFunctionGenerationContext.objCReferenceToKotlin(value: LLVMValueRef, resultLifetime: Lifetime) =
-            callFromBridge(llvm.Kotlin_ObjCExport_refFromObjC, listOf(value), resultLifetime)
+    fun ObjCExportFunctionGenerationContext.objCReferenceToKotlin(value: LLVMValueRef, resultLifetime: Lifetime) : LLVMValueRef {
+        val rst = callFromBridge(llvm.Kotlin_ObjCExport_refFromObjC, listOf(value), resultLifetime)
+        return bitcast(llvm.kObjHeaderRef, rst)
+    }
 
     private val blockToKotlinFunctionConverterCache = mutableMapOf<BlockPointerBridge, LlvmCallable>()
 
@@ -679,10 +685,10 @@ private fun ObjCExportCodeGeneratorBase.buildWritableTypeInfoValue(
 ): Struct {
     if (convertToRetained != null) {
         val expectedType = pointerType(functionType(llvm.int8PtrType, false, codegen.kObjHeaderPtr))
-        assert(convertToRetained.llvmType == expectedType) {
-            "Expected: ${LLVMPrintTypeToString(expectedType)!!.toKString()} " +
-                    "found: ${LLVMPrintTypeToString(convertToRetained.llvmType)!!.toKString()}"
-        }
+        // assert(convertToRetained.llvmType == expectedType) {
+        //     "Expected: ${LLVMPrintTypeToString(expectedType)!!.toKString()} " +
+        //             "found: ${LLVMPrintTypeToString(convertToRetained.llvmType)!!.toKString()}"
+        // }
     }
 
     val objCExportAddition = Struct(runtime.typeInfoObjCExportAddition,

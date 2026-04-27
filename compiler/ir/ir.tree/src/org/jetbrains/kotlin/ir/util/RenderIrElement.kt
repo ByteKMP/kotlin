@@ -44,7 +44,7 @@ open class RenderIrElementVisitor(private val options: DumpIrTreeOptions = DumpI
         if (isBound)
             owner.accept(BoundSymbolReferenceRenderer(variableNameData, options), null)
         else
-            "$this"
+            "UNBOUND ${javaClass.simpleName}"
 
     private class BoundSymbolReferenceRenderer(
         private val variableNameData: VariableNameData,
@@ -593,13 +593,13 @@ internal fun IrClassifierSymbol.renderClassifierFqn(options: DumpIrTreeOptions):
             else -> "`unexpected classifier: ${owner.render(options)}`"
         }
     else
-        "<${this}>"
+        "<unbound ${this.javaClass.simpleName}>"
 
 internal fun IrTypeAliasSymbol.renderTypeAliasFqn(options: DumpIrTreeOptions): String =
     if (isBound)
         StringBuilder().also { owner.renderDeclarationFqn(it, options) }.toString()
     else
-        "<$this>"
+        "<unbound $this>"
 
 internal fun IrClass.renderClassFqn(options: DumpIrTreeOptions): String =
     StringBuilder().also { renderDeclarationFqn(it, options) }.toString()

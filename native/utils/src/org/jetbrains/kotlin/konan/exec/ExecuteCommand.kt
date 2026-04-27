@@ -26,13 +26,13 @@ import java.nio.file.Files
 
 open class Command(initialCommand: List<String>, val redirectInputFile: File? = null) {
 
-    constructor(tool: String) : this(listOf(tool)) 
-    constructor(vararg command: String) : this(command.toList<String>()) 
+    constructor(tool: String) : this(listOf(tool))
+    constructor(vararg command: String) : this(command.toList<String>())
     protected val command = initialCommand.toMutableList()
 
     val argsWithExecutable: List<String> = command
 
-    val args: List<String> 
+    val args: List<String>
         get() = command.drop(1)
 
     operator fun String.unaryPlus(): Command {
@@ -55,62 +55,34 @@ open class Command(initialCommand: List<String>, val redirectInputFile: File? = 
     }
 
     open fun runProcess(): Int {
-        val args = this.args;
-        // 参数过多时会超限导致调用错误，必须用文件方式调用
-        if (args.size > 200) {
-            stdError = emptyList()
-            // 创建临时文件
-            val tempFile = Files.createTempFile("args", ".txt").toFile()
-            tempFile.deleteOnExit()
+        stdError = emptyList()
+        val builder = ProcessBuilder(command)
 
-            try {
-                // 将参数写入临时文件，每个参数占一行
-                tempFile.writeText(args.joinToString("\n"))
-                // 修改命令，使其从临时文件读取参数
-                val modifiedCommand = mutableListOf(command[0], "@${tempFile.absolutePath}")
-                val builder = ProcessBuilder(modifiedCommand)
-
-                builder.redirectOutput(Redirect.INHERIT)
-                if (redirectInputFile == null) {
-                    builder.redirectInput(Redirect.INHERIT)
-                } else {
-                    builder.redirectInput(redirectInputFile)
-                }
-
-                val process = builder.start()
-
-                val reader = BufferedReader(InputStreamReader(process.errorStream))
-                stdError = reader.readLines()
-
-                val exitCode = process.waitFor()
-                return exitCode
-            } finally {
-                // 删除临时文件
-                tempFile.delete()
-            }
+        builder.redirectOutput(Redirect.INHERIT)
+        if (redirectInputFile == null) {
+          builder.redirectInput(Redirect.INHERIT)
         } else {
-            stdError = emptyList()
-            val builder = ProcessBuilder(command)
-
-            builder.redirectOutput(Redirect.INHERIT)
-            if (redirectInputFile == null) {
-                builder.redirectInput(Redirect.INHERIT)
-            } else {
-                builder.redirectInput(redirectInputFile)
-            }
-
-            val process = builder.start()
-
-            val reader = BufferedReader(InputStreamReader(process.errorStream))
-            stdError = reader.readLines()
-
-            val exitCode = process.waitFor()
-            return exitCode
+          builder.redirectInput(redirectInputFile)
         }
+
+        val process = builder.start()
+
+        val reader = BufferedReader(InputStreamReader(process.errorStream))
+        stdError = reader.readLines()
+
+        val exitCode = process.waitFor()
+        return exitCode
     }
 
     open fun execute() {
         log()
+        println(command.joinToString(" "))
+        // 添加条件断点 - 当命令包含特定路径时触发
+        if (command.any { it.contains("/Users/bytedance/.konan/dependencies/llvm-11.1.0-aarch64-macos-essentials-60/bin/clang++") }) {
+            // 在这里放置断点
+            println("DEBUG: clang++ command detected - ready for debugging")
+            // 或者使用调试器断点功能，在下一行设置条件断点
+        }
         val code = runProcess()
         handleExitCode(code, stdError)
     }
@@ -159,6 +131,7 @@ open class Command(initialCommand: List<String>, val redirectInputFile: File? = 
             The ${command[0]} command returned non-zero exit code: $code.
             output:
             """.trimIndent() + "\n${output.joinToString("\n")}", command[0])
+
         // Show warnings in case of success linkage.
         if (stdError.isNotEmpty()) {
             stdError.joinToString("\n").also { message ->
@@ -168,6 +141,8 @@ open class Command(initialCommand: List<String>, val redirectInputFile: File? = 
     }
 
     private fun log() {
+        println("************************** Chenraozhong ****************************")
+        println(command.joinToString(" "))
         if (logger != null) logger!! { command.joinToString(" ") }
     }
 }

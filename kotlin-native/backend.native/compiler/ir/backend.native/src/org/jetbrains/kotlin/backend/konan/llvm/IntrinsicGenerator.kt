@@ -341,13 +341,20 @@ internal class IntrinsicGenerator(private val environment: IntrinsicGeneratorEnv
     }
 
     private fun FunctionGenerationContext.emitCmpExchange(callSite: IrCall, args: List<LLVMValueRef>, mode: CmpExchangeMode, resultSlot: LLVMValueRef?): LLVMValueRef {
-        require(args.size == 3) { "The call to ${callSite.symbol.owner.name.asString()} expects 3 value arguments." }
+        require(args.size == 4) { "The call to ${callSite.symbol.owner.name.asString()} expects 4 value arguments." }
+        val newarg1 = bitcast(pointerType(codegen.intPtrType), args[1])
+        val newarg2 = bitcast(pointerType(codegen.intPtrType), args[2])
+        val newarg3 = bitcast(pointerType(codegen.intPtrType), args[3])
+        val newargs = listOf(args[0], newarg1, newarg2, newarg3)
         return if (callSite.symbol.owner.valueParameters.last().type.binaryTypeIsReference()) {
             require(context.memoryModel == MemoryModel.EXPERIMENTAL)
             when (mode) {
-                CmpExchangeMode.SET -> call(llvm.CompareAndSetVolatileHeapRef, args)
-                CmpExchangeMode.SWAP -> call(llvm.CompareAndSwapVolatileHeapRef, args,
+                CmpExchangeMode.SET -> call(llvm.CompareAndSetVolatileHeapRef, newargs)
+                CmpExchangeMode.SWAP -> {
+                    val rst = call(llvm.CompareAndSwapVolatileHeapRef, newargs,
                         environment.calculateLifetime(callSite), resultSlot = resultSlot)
+                    bitcast(llvm.kObjHeaderRef, rst)
+                }
             }
         } else {
             val cmp = LLVMBuildAtomicCmpXchg(builder, args[0], args[1], args[2],
@@ -361,12 +368,16 @@ internal class IntrinsicGenerator(private val environment: IntrinsicGeneratorEnv
     }
 
     private fun FunctionGenerationContext.emitAtomicRMW(callSite: IrCall, args: List<LLVMValueRef>, op: LLVMAtomicRMWBinOp, resultSlot: LLVMValueRef?): LLVMValueRef {
-        require(args.size == 2) { "The call to ${callSite.symbol.owner.name.asString()} expects 2 value arguments." }
+        require(args.size == 3) { "The call to ${callSite.symbol.owner.name.asString()} expects 3 value arguments." }
         return if (callSite.symbol.owner.valueParameters.last().type.binaryTypeIsReference()) {
             require(op == LLVMAtomicRMWBinOp.LLVMAtomicRMWBinOpXchg)
             require(context.memoryModel == MemoryModel.EXPERIMENTAL)
-            call(llvm.GetAndSetVolatileHeapRef, args,
+            val typeInfoOrMetaPtrRaw = bitcast(pointerType(codegen.intPtrType), args[1])
+            val newarg2 = bitcast(pointerType(codegen.intPtrType), args[2])
+            val newargs = listOf(args[0], typeInfoOrMetaPtrRaw, newarg2)
+            val rst = call(llvm.GetAndSetVolatileHeapRef, newargs,
                     environment.calculateLifetime(callSite), resultSlot = resultSlot)
+            bitcast(llvm.kObjHeaderRef, rst)
         } else {
             LLVMBuildAtomicRMW(builder, op, args[0], args[1],
                     LLVMAtomicOrdering.LLVMAtomicOrderingSequentiallyConsistent,
@@ -379,10 +390,10 @@ internal class IntrinsicGenerator(private val environment: IntrinsicGeneratorEnv
         val field = context.mapping.functionToVolatileField[callSite.symbol.owner]!!
         return if (callSite.dispatchReceiver != null) {
             require(!field.isStatic)
-            listOf(environment.getObjectFieldPointer(args[0], field)) + args.drop(1)
+            listOf(environment.getObjectFieldPointer(args[0], field)) + args.drop(1) + args[0]
         } else {
             require(field.isStatic)
-            listOf(environment.getStaticFieldPointer(field)) + args
+            listOf(environment.getStaticFieldPointer(field)) + args + codegen.kNullObjHeaderPtr
         }
     }
 
@@ -402,10 +413,11 @@ internal class IntrinsicGenerator(private val environment: IntrinsicGeneratorEnv
     private fun FunctionGenerationContext.arrayGetElementAddress(callSite: IrCall, array: LLVMValueRef, index: LLVMValueRef): LLVMValueRef {
         val receiver = callSite.extensionReceiver
         require(receiver != null)
+        val typeInfoOrMetaPtrRaw = bitcast(pointerType(codegen.intPtrType), array)
         return when {
-            receiver.type.isIntArray() -> call(llvm.Kotlin_intArrayGetElementAddress, listOf(array, index))
-            receiver.type.isLongArray() -> call(llvm.Kotlin_longArrayGetElementAddress, listOf(array, index))
-            receiver.type.isArray() -> call(llvm.Kotlin_arrayGetElementAddress, listOf(array, index), environment.calculateLifetime(callSite))
+            receiver.type.isIntArray() -> call(llvm.Kotlin_intArrayGetElementAddress, listOf(typeInfoOrMetaPtrRaw, index))
+            receiver.type.isLongArray() -> call(llvm.Kotlin_longArrayGetElementAddress, listOf(typeInfoOrMetaPtrRaw, index))
+            receiver.type.isArray() -> call(llvm.Kotlin_arrayGetElementAddress, listOf(typeInfoOrMetaPtrRaw, index), environment.calculateLifetime(callSite))
             else -> error("Only IntArray, LongArray and Array<T> are supported for atomic array intrinsics.")
         }
     }
@@ -414,19 +426,19 @@ internal class IntrinsicGenerator(private val environment: IntrinsicGeneratorEnv
         require(args.size == 3) { "The call to ${callSite.symbol.owner.name.asString()} expects 3 value arguments." }
         val address = arrayGetElementAddress(callSite, args[0], args[1])
         val isObjectType = callSite.symbol.owner.valueParameters.last().type.binaryTypeIsReference()
-        storeAny(args[2], address, isObjectRef = isObjectType, onStack = false, isVolatile = true)
+        storeAny(args[2], address, isObjectRef = isObjectType, onStack = false, isVolatile = true, thisPtr = args[0])
         return theUnitInstanceRef.llvm
     }
 
     private fun FunctionGenerationContext.emitAtomicGetArrayElement(callSite: IrCall, args: List<LLVMValueRef>, resultSlot: LLVMValueRef?): LLVMValueRef {
         require(args.size == 2) { "The call to ${callSite.symbol.owner.name.asString()} expects 2 value arguments." }
         val address = arrayGetElementAddress(callSite, args[0], args[1])
-        return loadSlot(callSite.llvmReturnType, callSite.symbol.owner.returnType.binaryTypeIsReference(), address, isVar = true, resultSlot, memoryOrder = LLVMAtomicOrdering.LLVMAtomicOrderingSequentiallyConsistent)
+        return loadSlot(callSite.llvmReturnType, callSite.symbol.owner.returnType.binaryTypeIsReference(), address, isVar = true, resultSlot, memoryOrder = LLVMAtomicOrdering.LLVMAtomicOrderingSequentiallyConsistent, thisPtr = args[0])
     }
 
     private fun FunctionGenerationContext.transformArgsForAtomicArray(callSite: IrCall, args: List<LLVMValueRef>): List<LLVMValueRef> {
         val address = arrayGetElementAddress(callSite, args[0], args[1])
-        return listOf(address) + args.drop(2)
+        return listOf(address) + args.drop(2) + args[0]
     }
 
     private fun FunctionGenerationContext.emitGetAndSetArrayElement(callSite: IrCall, args: List<LLVMValueRef>, resultSlot: LLVMValueRef?): LLVMValueRef {

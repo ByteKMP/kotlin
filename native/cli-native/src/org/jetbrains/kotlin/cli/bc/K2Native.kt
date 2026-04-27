@@ -14,10 +14,7 @@ import org.jetbrains.kotlin.backend.konan.*
 import org.jetbrains.kotlin.cli.common.*
 import org.jetbrains.kotlin.cli.common.arguments.K2NativeCompilerArguments
 import org.jetbrains.kotlin.cli.common.arguments.parseCommandLineArguments
-import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity
 import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity.ERROR
-import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSourceLocation
-import org.jetbrains.kotlin.cli.common.messages.MessageCollector
 import org.jetbrains.kotlin.cli.common.messages.MessageRenderer
 import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
 import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
@@ -44,12 +41,10 @@ class K2Native : CLICompiler<K2NativeCompilerArguments>() {
         K2NativeCompilerPerformanceManager()
     }
 
-    override fun doExecute(
-        @NotNull arguments: K2NativeCompilerArguments,
-        @NotNull configuration: CompilerConfiguration,
-        @NotNull rootDisposable: Disposable,
-        @Nullable paths: KotlinPaths?
-    ): ExitCode {
+    override fun doExecute(@NotNull arguments: K2NativeCompilerArguments,
+                           @NotNull configuration: CompilerConfiguration,
+                           @NotNull rootDisposable: Disposable,
+                           @Nullable paths: KotlinPaths?): ExitCode {
 
         if (arguments.version) {
             println("Kotlin/Native: ${KotlinCompilerVersion.getVersion() ?: "SNAPSHOT"}")
@@ -57,12 +52,7 @@ class K2Native : CLICompiler<K2NativeCompilerArguments>() {
         }
 
         val pluginLoadResult =
-            PluginCliParser.loadPluginsSafe(
-                arguments.pluginClasspaths,
-                arguments.pluginOptions,
-                arguments.pluginConfigurations,
-                configuration
-            )
+                PluginCliParser.loadPluginsSafe(arguments.pluginClasspaths, arguments.pluginOptions, arguments.pluginConfigurations, configuration)
         if (pluginLoadResult != ExitCode.OK) return pluginLoadResult
 
         val enoughArguments = arguments.freeArgs.isNotEmpty() || arguments.isUsefulWithoutFreeArgs
@@ -72,7 +62,6 @@ class K2Native : CLICompiler<K2NativeCompilerArguments>() {
         val environment = prepareEnvironment(arguments, configuration, rootDisposable)
 
         try {
-            CacheBuildConfig.couldBuildInParallel = true
             runKonanDriver(configuration, environment, rootDisposable)
         } catch (e: Throwable) {
             if (e is KonanCompilationException || e is CompilationErrorException || e is IrValidationError)
@@ -83,16 +72,14 @@ class K2Native : CLICompiler<K2NativeCompilerArguments>() {
                 return ExitCode.COMPILATION_ERROR
             }
 
-            configuration.report(
-                ERROR, """
+            configuration.report(ERROR, """
                 |Compilation failed: ${e.message}
 
                 | * Source files: ${environment.getSourceFiles().joinToString(transform = KtFile::getName)}
                 | * Compiler version: ${KotlinCompilerVersion.getVersion()}
                 | * Output kind: ${configuration.get(KonanConfigKeys.PRODUCE)}
 
-                """.trimMargin()
-            )
+                """.trimMargin())
             throw e
         }
 
@@ -100,14 +87,12 @@ class K2Native : CLICompiler<K2NativeCompilerArguments>() {
     }
 
     private fun prepareEnvironment(
-        arguments: K2NativeCompilerArguments,
-        configuration: CompilerConfiguration,
-        rootDisposable: Disposable
+            arguments: K2NativeCompilerArguments,
+            configuration: CompilerConfiguration,
+            rootDisposable: Disposable
     ): KotlinCoreEnvironment {
-        val environment = KotlinCoreEnvironment.createForProduction(
-            rootDisposable,
-            configuration, EnvironmentConfigFiles.NATIVE_CONFIG_FILES
-        )
+        val environment = KotlinCoreEnvironment.createForProduction(rootDisposable,
+                configuration, EnvironmentConfigFiles.NATIVE_CONFIG_FILES)
 
         configuration.put(CLIConfigurationKeys.FLEXIBLE_PHASE_CONFIG, createFlexiblePhaseConfig(arguments))
 
@@ -130,35 +115,6 @@ class K2Native : CLICompiler<K2NativeCompilerArguments>() {
         return environment
     }
 
-    /**
-     * Thread-safe wrapper for MessageCollector.
-     *
-     * This wrapper synchronizes all operations to ensure thread safety when multiple
-     * compilation threads report messages concurrently during parallel cache building.
-     */
-    class ThreadSafeMessageCollector(private val delegate: MessageCollector) : MessageCollector {
-
-        @Synchronized
-        override fun clear() {
-            delegate.clear()
-        }
-
-        @Synchronized
-        override fun report(
-            severity: CompilerMessageSeverity,
-            message: String,
-            location: CompilerMessageSourceLocation?
-        ) {
-            delegate.report(severity, message, location)
-        }
-
-        @Synchronized
-        override fun hasErrors(): Boolean {
-            return delegate.hasErrors()
-        }
-    }
-
-
     private fun runKonanDriver(
             configuration: CompilerConfiguration,
             environment: KotlinCoreEnvironment,
@@ -171,7 +127,6 @@ class K2Native : CLICompiler<K2NativeCompilerArguments>() {
                 val spawnedEnvironment = KotlinCoreEnvironment.createForProduction(
                         rootDisposable, configuration, EnvironmentConfigFiles.NATIVE_CONFIG_FILES)
 
-                CacheBuildConfig.couldBuildInParallel = false
                 runKonanDriver(configuration, spawnedEnvironment, rootDisposable)
             }
 
@@ -180,21 +135,8 @@ class K2Native : CLICompiler<K2NativeCompilerArguments>() {
                 parseCommandLineArguments(arguments, spawnedArguments)
                 val spawnedConfiguration = CompilerConfiguration()
 
-                // Thread-safe: Wrap the message collector for parallel cache builds
-                val parentMessageCollector = configuration.getNotNull(CommonConfigurationKeys.MESSAGE_COLLECTOR_KEY)
-                spawnedConfiguration.messageCollector = ThreadSafeMessageCollector(parentMessageCollector)
-
-
-                // Thread-safe: Create a child performance manager for this thread
-                val parentPerformanceManager = configuration.performanceManager
-                if (parentPerformanceManager is K2NativeCompilerPerformanceManager) {
-                    // Use child performance manager for thread isolation
-                    spawnedConfiguration.performanceManager = parentPerformanceManager.createChild()
-                } else {
-                    // Fallback: share the parent manager (may not be fully thread-safe)
-                    spawnedConfiguration.performanceManager = parentPerformanceManager
-                }
-
+                spawnedConfiguration.messageCollector =  configuration.getNotNull(CommonConfigurationKeys.MESSAGE_COLLECTOR_KEY)
+                spawnedConfiguration.performanceManager = configuration.performanceManager
                 spawnedConfiguration.setupCommonArguments(spawnedArguments, this@K2Native::createMetadataVersion)
                 spawnedConfiguration.setupFromArguments(spawnedArguments)
                 spawnedConfiguration.setupPartialLinkageConfig(configuration.partialLinkageConfig)
@@ -206,7 +148,6 @@ class K2Native : CLICompiler<K2NativeCompilerArguments>() {
                 }
                 spawnedConfiguration.setupConfiguration()
                 val spawnedEnvironment = prepareEnvironment(spawnedArguments, spawnedConfiguration, rootDisposable)
-                CacheBuildConfig.couldBuildInParallel = false
                 runKonanDriver(spawnedConfiguration, spawnedEnvironment, rootDisposable)
             }
         })

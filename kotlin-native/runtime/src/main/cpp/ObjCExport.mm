@@ -116,29 +116,29 @@ extern "C" id Kotlin_ObjCExport_convertUnitToRetained(ObjHeader* unitInstance) {
   return objc_retain(instance);
 }
 
-static NSStringEncoding Kotlin_StringEncoding_ToNSStringEncoding(StringEncoding encoding) {
-    switch (encoding) {
-    case StringEncoding::kUTF16: return NSUTF16LittleEndianStringEncoding;
-    case StringEncoding::kLatin1: return NSISOLatin1StringEncoding;
-    }
-}
-
 extern "C" id Kotlin_ObjCExport_CreateRetainedNSStringFromKString(ObjHeader* str) {
-  auto header = StringHeader::of(str);
+  KChar* utf16Chars = CharArrayAddressOfElementAt(str->array(), 0);
+  auto numBytes = str->array()->count_ * sizeof(KChar);
+
   if (str->permanent()) {
-    return [[NSString alloc] initWithBytesNoCopy:header->data()
-        length:header->size()
-        encoding:Kotlin_StringEncoding_ToNSStringEncoding(header->encoding())
+    return [[NSString alloc] initWithBytesNoCopy:utf16Chars
+        length:numBytes
+        encoding:NSUTF16LittleEndianStringEncoding
         freeWhenDone:NO];
   } else {
     // TODO: consider making NSString subclass to avoid copying here.
-    NSString* candidate = [[NSString alloc] initWithBytes:header->data()
-      length:header->size()
-      encoding:Kotlin_StringEncoding_ToNSStringEncoding(header->encoding())];
+    NSString* candidate = [[NSString alloc] initWithBytes:utf16Chars
+      length:numBytes
+      encoding:NSUTF16LittleEndianStringEncoding];
 
-    if (id old = AtomicCompareAndSwapAssociatedObject(str, nullptr, candidate)) {
-      objc_release(candidate);
-      return objc_retain(old);
+    if (!isShareable(str)) {
+      SetAssociatedObject(str, candidate);
+    } else {
+      id old = AtomicCompareAndSwapAssociatedObject(str, nullptr, candidate);
+      if (old != nullptr) {
+        objc_release(candidate);
+        return objc_retain(old);
+      }
     }
 
     return objc_retain(candidate);
@@ -266,12 +266,13 @@ extern "C" void Kotlin_ObjCExport_initializeClass(Class clazz) {
     class_addMethod(object_getClass(clazz), selector, adapter->imp, adapter->encoding);
   }
 
-  if (isClassForPackage) return;
+  if (isClassForPackage) {
+    return;
+  }
 
   for (int i = 0; i < typeInfo->implementedInterfacesCount_; ++i) {
     addProtocolForInterface(clazz, typeInfo->implementedInterfaces_[i]);
   }
-
 }
 
 extern "C" ALWAYS_INLINE OBJ_GETTER(Kotlin_ObjCExport_convertUnmappedObjCObject, id obj) {
@@ -412,10 +413,10 @@ static OBJ_GETTER(blockToKotlinImp, id block, SEL cmd) {
 
   for (int i = 1; i <= parameterCount; ++i) {
     const char* argEncoding = [signature getArgumentTypeAtIndex:i];
-    if (argEncoding[0] != '@') {
+    if (argEncoding[0] != '@') {   
       kotlin::ThreadStateGuard guard(kotlin::ThreadState::kNative);
       [NSException raise:NSGenericException
-            format:@"Converting Obj-C blocks with non-reference-typed arguments to kotlin.Any is not supported (%s)", argEncoding];
+            format:@"Converting Obj-C blocks with non-reference-typed arguments to kotlin.Any is not supported (%s)", argEncoding];  
     }
   }
 
@@ -423,7 +424,7 @@ static OBJ_GETTER(blockToKotlinImp, id block, SEL cmd) {
   if (returnTypeEncoding[0] != '@') {
     kotlin::ThreadStateGuard guard(kotlin::ThreadState::kNative);
     [NSException raise:NSGenericException
-          format:@"Converting Obj-C blocks with non-reference-typed return value to kotlin.Any is not supported (%s)", returnTypeEncoding];
+          format:@"Converting Obj-C blocks with non-reference-typed return value to kotlin.Any is not supported (%s)", returnTypeEncoding];   
   }
 
   auto converter = parameterCount < Kotlin_ObjCExport_blockToFunctionConverters_size
@@ -1007,7 +1008,6 @@ static Class createClass(const TypeInfo* typeInfo, Class superClass) {
 
   // TODO: it will probably never be requested, since such a class can't be instantiated in Objective-C.
   setAssociatedTypeInfo(result, typeInfo);
-
   return result;
 }
 

@@ -155,11 +155,5 @@ class KonanConfigKeys {
         val SAVE_LLVM_IR_DIRECTORY: CompilerConfigurationKey<String?> = CompilerConfigurationKey.create("directory to store LLVM IR from phases")
         val KONAN_DATA_DIR: CompilerConfigurationKey<String?> = CompilerConfigurationKey.create("directory for storing konan dependencies, cache and prebuilds")
         val MANIFEST_NATIVE_TARGETS: CompilerConfigurationKey<Collection<KonanTarget>?> = CompilerConfigurationKey.create("value of native_targets property to write in manifest")
-        val LLVM_PROFDATA_PATH: CompilerConfigurationKey<String?> = CompilerConfigurationKey.create("Path to an LLVM profdata file that was generated from previous compilation")
-        val LLVM_PROFDATA_DEBUG_INFO_PATH: CompilerConfigurationKey<String?> = CompilerConfigurationKey.create("Path to the debug info to correlate with '-Xllvm-profdata'")
-        val HOT_FUNCTION_PERCENTAGE: CompilerConfigurationKey<Int> = CompilerConfigurationKey.create("Percentage of top functions from '-Xllvm-profdata', rest are attributed with minsize")
-
-        val PARALLEL_BUILD_LIBRARY_CACHE: CompilerConfigurationKey<Boolean> = CompilerConfigurationKey.create("enable parallel library cache building")
-        val PARALLEL_BUILD_LIBRARY_CACHE_THREADS: CompilerConfigurationKey<Int> = CompilerConfigurationKey.create("number of threads for parallel library cache building")
     }
 }

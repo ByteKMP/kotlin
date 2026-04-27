@@ -50,13 +50,9 @@ internal fun resolveCacheBinaries(
             CachedLibraries.Kind.HEADER -> error("Header cache ${cache.path} cannot be used for linking")
         }
 
-        if (cache.kind == CachedLibraries.Kind.STATIC) {
-            list += cache.binariesPaths
-        } else {
-            list += if (dependency.kind is DependenciesTracker.DependencyKind.CertainFiles && cache is CachedLibraries.Cache.PerFile)
-                dependency.kind.files.map { cache.getFileBinaryPath(it) }
-            else cache.binariesPaths
-        }
+        list += if (dependency.kind is DependenciesTracker.DependencyKind.CertainFiles && cache is CachedLibraries.Cache.PerFile)
+            dependency.kind.files.map { cache.getFileBinaryPath(it) }
+        else cache.binariesPaths
     }
     return ResolvedCacheBinaries(static = staticCaches, dynamic = dynamicCaches)
 }

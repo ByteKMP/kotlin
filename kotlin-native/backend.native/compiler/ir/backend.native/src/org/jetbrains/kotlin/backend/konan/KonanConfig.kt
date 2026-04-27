@@ -18,7 +18,6 @@ import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.config.IrVerificationMode
 import org.jetbrains.kotlin.config.KotlinCompilerVersion
 import org.jetbrains.kotlin.ir.linkage.partial.partialLinkageConfig
-import org.jetbrains.kotlin.konan.exec.Command
 import org.jetbrains.kotlin.konan.file.File
 import org.jetbrains.kotlin.konan.library.KonanLibrary
 import org.jetbrains.kotlin.konan.properties.loadProperties
@@ -59,13 +58,13 @@ class KonanConfig(val project: Project, val configuration: CompilerConfiguration
     // TODO: debug info generation mode and debug/release variant selection probably requires some refactoring.
     val debug: Boolean get() = configuration.getBoolean(KonanConfigKeys.DEBUG)
     val lightDebug: Boolean = configuration.get(KonanConfigKeys.LIGHT_DEBUG)
-            ?: target.family.isAppleFamily // Default is true for Apple targets.
+            ?: (target.family.isAppleFamily) // Default is true for Apple targets.
     val generateDebugTrampoline = debug && configuration.get(KonanConfigKeys.GENERATE_DEBUG_TRAMPOLINE) ?: false
     val optimizationsEnabled = configuration.getBoolean(KonanConfigKeys.OPTIMIZATION)
     val assertsEnabled = configuration.getBoolean(KonanConfigKeys.ENABLE_ASSERTIONS)
     val sanitizer = configuration.get(BinaryOptions.sanitizer)?.takeIf {
         when {
-            // it != SanitizerKind.THREAD -> "${it.name} sanitizer is not supported yet"
+            it != SanitizerKind.THREAD -> "${it.name} sanitizer is not supported yet"
             produce == CompilerOutputKind.STATIC -> "${it.name} sanitizer is unsupported for static library"
             produce == CompilerOutputKind.FRAMEWORK && produceStaticFramework -> "${it.name} sanitizer is unsupported for static framework"
             it !in target.supportedSanitizers() -> "${it.name} sanitizer is unsupported on ${target.name}"
@@ -179,7 +178,6 @@ class KonanConfig(val project: Project, val configuration: CompilerConfiguration
     val sourceInfoType: SourceInfoType
         get() = configuration.get(BinaryOptions.sourceInfoType)
                 ?: SourceInfoType.CORESYMBOLICATION.takeIf { debug && target.supportsCoreSymbolication() }
-                ?: SourceInfoType.LIBBACKTRACE.takeIf { debug && target.supportsLibBacktrace() && target == KonanTarget.OHOS_ARM64 } // 暂时只在鸿蒙自动开
                 ?: SourceInfoType.NOOP
 
     val defaultGCSchedulerType
@@ -286,9 +284,6 @@ class KonanConfig(val project: Project, val configuration: CompilerConfiguration
         if (genericSafeCasts) BridgesPolicy.BOX_UNBOX_CASTS else BridgesPolicy.BOX_UNBOX_ONLY
     }
 
-    val latin1Strings: Boolean
-        get() = configuration.get(BinaryOptions.latin1Strings) ?: false
-
     init {
         // NB: producing LIBRARY is enabled on any combination of hosts/targets
         if (produce != CompilerOutputKind.LIBRARY && !platformManager.isEnabled(target)) {
@@ -370,11 +365,39 @@ class KonanConfig(val project: Project, val configuration: CompilerConfiguration
                     AllocationMode.STD
                 }
             }
+            AllocationMode.CRT -> AllocationMode.CRT
             AllocationMode.CUSTOM -> {
                 if (sanitizer != null) {
                     configuration.report(CompilerMessageSeverity.STRONG_WARNING, "Sanitizers are useful only with the std allocator")
                 }
                 AllocationMode.CUSTOM
+            }
+        }
+    }
+
+    val memoryManagerMode: MemoryManagerMode by lazy {
+        when (configuration.get(BinaryOptions.runtimeSwitchMemoryManager)) {
+            true -> {
+                if (allocationMode != AllocationMode.CUSTOM) {
+                    configuration.report(CompilerMessageSeverity.ERROR,
+                            "Run-time switching of memory manager is only supported with -Xallocator=custom")
+                }
+                if (gc == GC.CONCURRENT_MARK_AND_COPY) {
+                    configuration.report(CompilerMessageSeverity.ERROR,
+                            "Run-time switching of memory manager requires -Xbinary=gc={noop|stwms|pmcs|cms} to set a non-CMC backup GC")
+                }
+                MemoryManagerMode.RUNTIME_SWITCH
+            }
+            else -> {
+                if (gc == GC.CONCURRENT_MARK_AND_COPY || allocationMode == AllocationMode.CRT) {
+                    if (gc != GC.CONCURRENT_MARK_AND_COPY || allocationMode != AllocationMode.CRT) {
+                        configuration.report(CompilerMessageSeverity.ERROR,
+                                "-Xallocator=crt must be enabled together with -Xbinary=gc=cmc")
+                    }
+                    MemoryManagerMode.CRT
+                } else {
+                    MemoryManagerMode.NATIVE
+                }
             }
         }
     }
@@ -410,6 +433,8 @@ class KonanConfig(val project: Project, val configuration: CompilerConfiguration
                 GC.NOOP -> add("noop_gc_custom.bc")
                 GC.PARALLEL_MARK_CONCURRENT_SWEEP -> add("pmcs_gc_custom.bc")
                 GC.CONCURRENT_MARK_AND_SWEEP -> add("concurrent_ms_gc_custom.bc")
+                GC.CONCURRENT_MARK_AND_COPY -> configuration.report(CompilerMessageSeverity.ERROR,
+                        "-Xallocator=crt must be enabled together with -Xbinary=gc=cmc")
             }
         } else {
             when (gc) {
@@ -417,6 +442,7 @@ class KonanConfig(val project: Project, val configuration: CompilerConfiguration
                 GC.NOOP -> add("noop_gc.bc")
                 GC.PARALLEL_MARK_CONCURRENT_SWEEP -> add("pmcs_gc.bc")
                 GC.CONCURRENT_MARK_AND_SWEEP -> add("concurrent_ms_gc.bc")
+                GC.CONCURRENT_MARK_AND_COPY -> add("cmc_gc.bc")
             }
         }
         if (target.supportsCoreSymbolication()) {
@@ -439,6 +465,18 @@ class KonanConfig(val project: Project, val configuration: CompilerConfiguration
             AllocationMode.CUSTOM -> {
                 add("custom_alloc.bc")
             }
+            AllocationMode.CRT -> {
+                add("crt.bc")
+                add("crt_alloc.bc")
+            }
+        }
+        if (memoryManagerMode == MemoryManagerMode.RUNTIME_SWITCH) {
+            assert(allocationMode == AllocationMode.CUSTOM) // this is properly verified in memoryManagerMode setter
+            add("crt.bc")
+        }
+        if ((allocationMode == AllocationMode.CRT) != (gc == GC.CONCURRENT_MARK_AND_COPY)) {
+            configuration.report(CompilerMessageSeverity.ERROR,
+                    "-Xallocator=crt must be enabled together with -Xbinary=gc=cmc")
         }
         when (checkStateAtExternalCalls) {
             true -> add("impl_externalCallsChecker.bc")
@@ -540,6 +578,8 @@ class KonanConfig(val project: Project, val configuration: CompilerConfiguration
             append("-gc_scheduler${gcSchedulerType.name}")
         if (runtimeAssertsMode != RuntimeAssertsMode.IGNORE)
             append("-runtime_asserts${runtimeAssertsMode.name}")
+        if (memoryManagerMode != MemoryManagerMode.NATIVE)
+            append("-memory_manager${memoryManagerMode.name}")
         if (disableMmap != defaultDisableMmap)
             append("-disable_mmap${if (disableMmap) "TRUE" else "FALSE"}")
         if (gcMarkSingleThreaded != defaultGcMarkSingleThreaded)
@@ -668,33 +708,6 @@ class KonanConfig(val project: Project, val configuration: CompilerConfiguration
             explicitMode != null -> explicitMode
             produce == CompilerOutputKind.DYNAMIC || produce == CompilerOutputKind.STATIC -> CInterfaceGenerationMode.V1
             else -> CInterfaceGenerationMode.NONE
-        }
-    }
-
-    internal val hotFunctions: Set<String> by lazy {
-        mutableSetOf<String>().apply {
-            configuration.get(KonanConfigKeys.LLVM_PROFDATA_PATH)?.let {
-                val totalFunctionsLine = Command(clang.llvmProfdata("show", it))
-                        .getOutputLines()
-                        .firstOrNull { it.startsWith("Total functions: ") }
-                if (totalFunctionsLine == null) {
-                    throw IllegalArgumentException("Cannot extract number of functions from provided LLVM profdata: $it")
-                }
-                val numTotalFunctions = totalFunctionsLine.substringAfter(':').trim().toInt()
-                val hotPercentage = configuration.get(KonanConfigKeys.HOT_FUNCTION_PERCENTAGE)!!.toDouble().div(100)
-                Command(clang.llvmProfdata("show", "--topn=${(numTotalFunctions * hotPercentage).toInt()}", it))
-                        .getOutputLines()
-                        .map {
-                            val nameEndIndex = it.lastIndexOf(", max count =")
-                            if (nameEndIndex == -1) {
-                                ""
-                            } else {
-                                it.substring(0, nameEndIndex).trim()
-                            }
-                        }
-                        .filter { it.isNotEmpty() }
-                        .let { addAll(it) }
-            }
         }
     }
 }

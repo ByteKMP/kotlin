@@ -34,11 +34,17 @@ using namespace kotlin;
 
 namespace {
 
-std::string kStringToUtf8(KConstRef message) {
+std::string kStringToUtf8(KString message) {
     if (message->type_info() != theStringTypeInfo) {
-        ThrowClassCastException(message, theStringTypeInfo);
+        ThrowClassCastException(message->obj(), theStringTypeInfo);
     }
-    return kotlin::to_string<KStringConversionMode::REPLACE_INVALID>(message);
+    const KChar* utf16 = CharArrayAddressOfElementAt(message, 0);
+    std::string utf8;
+    utf8.reserve(message->count_);
+    // Replace incorrect sequences with a default codepoint (see utf8::with_replacement::default_replacement)
+    utf8::with_replacement::utf16to8(utf16, utf16 + message->count_, back_inserter(utf8));
+
+    return utf8;
 }
 
 } // namespace
@@ -46,21 +52,21 @@ std::string kStringToUtf8(KConstRef message) {
 extern "C" {
 
 // io/Console.kt
-void Kotlin_io_Console_print(KConstRef message) {
+void Kotlin_io_Console_print(KString message) {
     // TODO: system stdout must be aware about UTF-8.
     auto utf8 = kStringToUtf8(message);
     kotlin::ThreadStateGuard guard(kotlin::ThreadState::kNative);
     konan::consoleWriteUtf8(utf8.c_str(), utf8.size());
 }
 
-void Kotlin_io_Console_printToStdErr(KConstRef message) {
+void Kotlin_io_Console_printToStdErr(KString message) {
     // TODO: system stderr must be aware about UTF-8.
     auto utf8 = kStringToUtf8(message);
     kotlin::ThreadStateGuard guard(kotlin::ThreadState::kNative);
     konan::consoleErrorUtf8(utf8.c_str(), utf8.size());
 }
 
-void Kotlin_io_Console_println(KConstRef message) {
+void Kotlin_io_Console_println(KString message) {
     Kotlin_io_Console_print(message);
 #ifndef KONAN_ANDROID
     Kotlin_io_Console_println0();
@@ -72,7 +78,7 @@ void Kotlin_io_Console_println(KConstRef message) {
 #endif
 }
 
-void Kotlin_io_Console_printlnToStdErr(KConstRef message) {
+void Kotlin_io_Console_printlnToStdErr(KString message) {
     Kotlin_io_Console_printToStdErr(message);
 #ifndef KONAN_ANDROID
     Kotlin_io_Console_println0ToStdErr();
@@ -135,7 +141,7 @@ OBJ_GETTER0(Kotlin_io_Console_readlnOrNull) {
     if (data.empty() && isEOF) {
         RETURN_OBJ(nullptr);
     }
-    RETURN_RESULT_OF(CreateStringFromUtf8, data.data(), data.size());
+    RETURN_RESULT_OF(StringFromUtf8Buffer, data.data(), data.size());
 }
 
 } // extern "C"

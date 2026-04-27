@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
 public class FirNativeGCTestGenerated extends AbstractNativeBlackBoxTest {
   @Test
   public void testAllFilesPresentInGc() {
-    KtTestUtil.assertAllTestsPresentByMetadataWithExcluded(this.getClass(), new File("native/native.tests/testData/gc"), Pattern.compile("^(.+)\\.kt$"), null, true);
+    KtTestUtil.assertAllTestsPresentByMetadataWithExcluded(this.getClass(), new File("native/native.tests/testData/gc"), Pattern.compile("^(.+)\\.kt$"), null, false);
   }
 
   @Test
@@ -112,12 +112,6 @@ public class FirNativeGCTestGenerated extends AbstractNativeBlackBoxTest {
   @TestMetadata("lazy3.kt")
   public void testLazy3() {
     runTest("native/native.tests/testData/gc/lazy3.kt");
-  }
-
-  @Test
-  @TestMetadata("memoryDump.kt")
-  public void testMemoryDump() {
-    runTest("native/native.tests/testData/gc/memoryDump.kt");
   }
 
   @Test

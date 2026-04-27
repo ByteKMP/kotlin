@@ -235,6 +235,10 @@ tasks.register("distCompiler", Copy) {
         into('konan/nativelib')
     }
 
+    from(project(':kotlin-native:Interop').file('Indexer12/build/nativelibs')) {
+        into('konan/nativelib')
+    }
+
     from(project(':kotlin-native:Interop').file('Runtime/build/nativelibs')) {
         into('konan/nativelib')
     }
@@ -654,6 +658,24 @@ tasks.register("compdb", Copy) {
     description = "Copy host compilation database to kotlin-native/"
 }
 
+tasks.register("compdb-merge-crt", Exec) {
+    dependsOn 'compdb'
+    executable = 'jq'
+    workingDir = layout.projectDirectory
+    standardOutput = new FileOutputStream(layout.projectDirectory.file('merged-compdb.json').asFile)
+    args '-s', 'add', 'compile_commands.json', '../third-party/common-rt/out/compile_commands.json'
+}
+
+tasks.register("compdb-crt", Exec) {
+    dependsOn 'compdb-merge-crt'
+    executable = 'mv'
+    workingDir = layout.projectDirectory
+    args 'merged-compdb.json', 'compile_commands.json'
+
+    group = compilationDatabase.TASK_GROUP
+    description = "Merge kotlin-native and common-rt compilation databases"
+}
+
 targetList.each { targetName ->
     CompareDistributionSignatures.registerForPlatform(project, targetName)
 }
@@ -716,7 +738,6 @@ tasks.named("clean", Delete) {
     it.delete(distDir)
     it.delete(layout.buildDirectory)
     it.delete(bundle.outputs.files)
-    it.delete("${projectDir}/compile_commands.json")
     it.delete(rootProject.file("test.output").absolutePath) // Clean up after legacy test infrastructure
 }
 

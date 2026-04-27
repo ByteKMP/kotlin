@@ -197,15 +197,6 @@ fun CompilerConfiguration.setupFromArguments(arguments: K2NativeCompilerArgument
         put(SHORT_MODULE_NAME, it)
     }
     put(FAKE_OVERRIDE_VALIDATOR, arguments.fakeOverrideValidator)
-
-    put(PARALLEL_BUILD_LIBRARY_CACHE, arguments.parallelBuildLibraryCache)
-
-    // Parse parallel cache threads configuration
-    val parallelCacheThreads = parseParallelCacheThreads(arguments.parallelCacheThreads)
-    if (parallelCacheThreads > 0) {
-        put(PARALLEL_BUILD_LIBRARY_CACHE_THREADS, parallelCacheThreads)
-    }
-
     putIfNotNull(PRE_LINK_CACHES, parsePreLinkCachesValue(this@setupFromArguments, arguments.preLinkCaches))
     putIfNotNull(OVERRIDE_KONAN_PROPERTIES, parseOverrideKonanProperties(arguments, this@setupFromArguments))
     putIfNotNull(DESTROY_RUNTIME_MODE, when (arguments.destroyRuntimeMode) {
@@ -219,10 +210,11 @@ fun CompilerConfiguration.setupFromArguments(arguments: K2NativeCompilerArgument
     })
 
     val gcFromArgument = when (arguments.gc) {
-        null -> null
+        null -> GC.CONCURRENT_MARK_AND_SWEEP
         "noop" -> GC.NOOP
         "stms" -> GC.STOP_THE_WORLD_MARK_AND_SWEEP
-        "cms" -> GC.PARALLEL_MARK_CONCURRENT_SWEEP
+        "cms" -> GC.CONCURRENT_MARK_AND_SWEEP
+        "cmc" -> GC.CONCURRENT_MARK_AND_COPY
         else -> {
             val validValues = enumValues<GC>().map {
                 val fullName = "$it".lowercase()
@@ -236,7 +228,7 @@ fun CompilerConfiguration.setupFromArguments(arguments: K2NativeCompilerArgument
     }
     if (gcFromArgument != null) {
         val newValue = gcFromArgument.shortcut ?: "$gcFromArgument".lowercase()
-        report(WARNING, "-Xgc=${arguments.gc} compiler argument is deprecated. Use -Xbinary=gc=${newValue} instead")
+        // report(WARNING, "-Xgc=${arguments.gc} compiler argument is deprecated. Use -Xbinary=gc=${newValue} instead")
     }
     // TODO: revise priority and/or report conflicting values.
     if (get(BinaryOptions.gc) == null) {
@@ -265,6 +257,7 @@ fun CompilerConfiguration.setupFromArguments(arguments: K2NativeCompilerArgument
         "std" -> AllocationMode.STD
         "mimalloc" -> AllocationMode.MIMALLOC
         "custom" -> AllocationMode.CUSTOM
+        "crt" -> AllocationMode.CRT
         else -> {
             report(ERROR, "Expected 'std', 'mimalloc', or 'custom' for allocator")
             AllocationMode.STD
@@ -325,20 +318,7 @@ fun CompilerConfiguration.setupFromArguments(arguments: K2NativeCompilerArgument
 
     if (arguments.manifestNativeTargets != null)
         putIfNotNull(MANIFEST_NATIVE_TARGETS, parseManifestNativeTargets(arguments.manifestNativeTargets!!))
-
-    putIfNotNull(LLVM_PROFDATA_PATH, arguments.llvmProfdataPath)
-    putIfNotNull(LLVM_PROFDATA_DEBUG_INFO_PATH, arguments.llvmProfdataDebugInfoPath)
-    put(HOT_FUNCTION_PERCENTAGE, arguments.hotFunctionPercentage.toInt())
 }
-
-private fun parseParallelCacheThreads(stringValue: String): Int {
-    val value = stringValue.toIntOrNull()
-            ?: throw KonanCompilationException("Cannot parse -Xparallel-cache-threads value: \"$stringValue\". Please use an integer number")
-    if (value < 0)
-        throw KonanCompilationException("-Xparallel-cache-threads value cannot be negative")
-    return value
-}
-
 
 private fun String.absoluteNormalizedFile() = java.io.File(this).absoluteFile.normalize()
 
@@ -353,7 +333,7 @@ internal fun CompilerConfiguration.setupCommonOptionsForCaches(konanConfig: Kona
     put(BinaryOptions.gc, konanConfig.gc)
     put(BinaryOptions.gcSchedulerType, konanConfig.gcSchedulerType)
     put(BinaryOptions.runtimeAssertionsMode, konanConfig.runtimeAssertsMode)
-    put(BinaryOptions.latin1Strings, konanConfig.latin1Strings)
+    put(BinaryOptions.runtimeSwitchMemoryManager, konanConfig.memoryManagerMode == MemoryManagerMode.RUNTIME_SWITCH)
     put(LAZY_IR_FOR_CACHES, konanConfig.lazyIrForCaches)
     put(CommonConfigurationKeys.PARALLEL_BACKEND_THREADS, konanConfig.threadsCount)
     putIfNotNull(KONAN_DATA_DIR, konanConfig.distribution.localKonanDir.absolutePath)
@@ -604,7 +584,7 @@ private fun CompilerConfiguration.parseManifestNativeTargets(targetStrings: Arra
                 """
                     The following target names passed to the -Xmanifest-native-targets are not recognized:
                     ${unrecognizedTargetNames.joinToString(separator = ", ")}
-                    
+
                     List of known target names:
                     ${KonanTarget.predefinedTargets.keys.joinToString(separator = ", ")}
                 """.trimIndent()

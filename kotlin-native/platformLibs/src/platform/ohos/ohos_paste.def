@@ -1,6 +1,0 @@
-depends = posix
-package = platform.ohos.pasteboard
-headers = database/pasteboard/oh_pasteboard.h \
-          database/pasteboard/oh_pasteboard_err_code.h
-compilerOpts = -D_ANSI_SOURCE -D_POSIX_C_SOURCE=200809 -D_BSD_SOURCE -D_XOPEN_SOURCE=700
-linkerOpts = -lpasteboard

@@ -6,12 +6,9 @@
 package org.jetbrains.kotlin.gradle.targets
 
 import org.jetbrains.kotlin.gradle.plugin.KotlinTargetWithTests
-import org.jetbrains.kotlin.gradle.plugin.PropertiesProvider.Companion.kotlinPropertiesProvider
 import org.jetbrains.kotlin.gradle.plugin.addExtension
 
 internal val CreateDefaultTestRunSideEffect = KotlinTargetSideEffect<KotlinTargetWithTests<*, *>> { target ->
     target.addExtension(target::testRuns.name, target.testRuns)
-    if (!target.project.kotlinPropertiesProvider.ignoreTestComponents) {
-        target.testRuns.create(KotlinTargetWithTests.DEFAULT_TEST_RUN_NAME)
-    }
+    target.testRuns.create(KotlinTargetWithTests.DEFAULT_TEST_RUN_NAME)
 }

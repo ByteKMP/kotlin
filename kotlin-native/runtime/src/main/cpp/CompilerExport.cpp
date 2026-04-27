@@ -23,6 +23,8 @@ void ensureUsed(Ret (*f)(Args...)) {
 // TODO: Make sure this function gets DCE'd in the final binary.
 // TODO: Should be done with some sort of annotation on the declaration.
 void EnsureDeclarationsEmitted() {
+    ensureUsed(ReadHeapRef);
+    ensureUsed(ReadVolatileHeapRef);
     ensureUsed(AllocInstance);
     ensureUsed(AllocArrayInstance);
     ensureUsed(InitAndRegisterGlobal);

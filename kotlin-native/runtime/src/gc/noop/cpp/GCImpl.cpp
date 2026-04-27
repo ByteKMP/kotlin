@@ -9,6 +9,7 @@
 #include "GCStatistics.hpp"
 #include "KAssert.h"
 #include "Logging.hpp"
+#include "crt/cpp/KNFinalizer.hpp"
 
 using namespace kotlin;
 
@@ -34,12 +35,23 @@ void gc::GC::ClearForTests() noexcept {
     GCHandle::ClearForTests();
 }
 
-void gc::GC::StartFinalizerThreadIfNeeded() noexcept {}
+void gc::GC::StartFinalizerThreadIfNeeded() noexcept {
+    checkUseCRT<CheckMode::Slow>([] {
+        RuntimeAssert(common::KNFinalizationInterface::FinalizerThreadIsRunning(),
+            "CRT finalizer thread is expected to start during init");
+    });
+}
 
-void gc::GC::StopFinalizerThreadIfRunning() noexcept {}
+void gc::GC::StopFinalizerThreadIfRunning() noexcept {
+    assertNotCRT();
+}
 
 bool gc::GC::FinalizersThreadIsRunning() noexcept {
-    return false;
+    return checkUseCRT<CheckMode::Slow>([] {
+        return common::KNFinalizationInterface::FinalizerThreadIsRunning();
+    }, [&] {
+        return false;
+    });
 }
 
 // static
@@ -71,30 +83,6 @@ ALWAYS_INLINE OBJ_GETTER(gc::weakRefReadBarrier, std_support::atomic_ref<ObjHead
 bool gc::isMarked(ObjHeader* object) noexcept {
     RuntimeAssert(false, "Should not reach here");
     return true;
-}
-
-void gc::trySetCopyObj(ObjHeader* object, ObjHeader* copyObject) noexcept {
-
-}
-
-void gc::trySetGcRoot(ObjHeader* object) noexcept {
-
-}
-
-bool gc::isGcRoot(ObjHeader* object) noexcept {
-    return false;
-}
-
-bool gc::isCopying(ObjHeader* object) noexcept {
-    return false;
-}
-
-bool gc::isCopied(ObjHeader* object) noexcept {
-    return false;
-}
-
-ObjHeader* gc::copyObj(ObjHeader* object) noexcept {
-    return object;
 }
 
 ALWAYS_INLINE bool gc::tryResetMark(GC::ObjectData& objectData) noexcept {

@@ -77,23 +77,7 @@ private abstract class BaseInteropIrTransformer(
         val uniqueModuleName = irFile.moduleDescriptor.name.asString()
                 .let { it.substring(1, it.lastIndex) }
         val uniqueFileName = irFile.fileEntry.name
-        val sanitizeForC = { name: String ->
-            // 1. Replace all non-alphanumeric characters with an underscore.
-            var sanitized = name.replace(Regex("[^a-zA-Z0-9_]"), "_")
-
-            // 2. If the result starts with a digit, prepend an underscore.
-            if (sanitized.firstOrNull()?.isDigit() == true) {
-                sanitized = "_$sanitized"
-            }
-            sanitized
-        }
-
-        val sanitizedModuleName = sanitizeForC(uniqueModuleName)
-        val sanitizedFileName = sanitizeForC(uniqueFileName)
         val uniquePrefix = buildString {
-            append(sanitizedModuleName)
-            append('_')
-            append(sanitizedFileName)
             append('_')
             (uniqueModuleName + uniqueFileName).toByteArray().joinTo(this, "") {
                 (0xFF and it.toInt()).toString(16).padStart(2, '0')

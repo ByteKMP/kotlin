@@ -16,9 +16,20 @@
 #include "RuntimePrivate.hpp"
 #include "Worker.h"
 #include "KString.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
+#include <string>
 #include <thread>
+
+#include "base/common.h"
+#include "crt/cpp/CRTRuntime.hpp"
+#include "MemoryManagerSwitch.hpp"
+
+#define FILE_WRITER 0
+#if FILE_WRITER
+#include "FileWriter.h"
+#endif
 
 using namespace kotlin;
 
@@ -55,10 +66,14 @@ enum {
 void InitOrDeinitGlobalVariables(int initialize, MemoryState* memory) {
   InitNode* currentNode = initHeadNode;
   while (currentNode != nullptr) {
+    SaveStackFrameR2KInitGlobals();
     currentNode->init(initialize, memory);
+    RestoreStackFrameR2KInitGlobals();
     currentNode = currentNode->next;
   }
 }
+
+
 
 KBoolean g_checkLeaks = false;
 KBoolean g_checkLeakedCleaners = false;
@@ -83,8 +98,10 @@ enum GlobalRuntimeStatus {
 std::atomic<GlobalRuntimeStatus> globalRuntimeStatus = kGlobalRuntimeUninitialized;
 
 RuntimeState* initRuntime() {
+
   SetKonanTerminateHandler();
   initObjectPool();
+
   RuntimeState* result = new RuntimeState();
   if (!result) return kInvalidRuntime;
   RuntimeCheck(!isValidRuntime(), "No active runtimes allowed");
@@ -97,6 +114,11 @@ RuntimeState* initRuntime() {
   ++aliveRuntimesCount;
 
   bool firstRuntime = initializeGlobalRuntimeIfNeeded();
+  if (firstRuntime) {
+      checkUseCRT<CheckMode::Slow>([] { // CheckMode must be Slow, x28 will be set up below
+          InitCRTRuntime();
+      });
+  }
   result->memoryState = InitMemory();
   // Switch thread state because worker and globals inits require the runnable state.
   // This call may block if GC requested suspending threads.
@@ -151,12 +173,12 @@ void deinitRuntime(RuntimeState* state, bool destroyRuntime) {
 }
 
 void Kotlin_deinitRuntimeCallback(void* argument) {
+  common::CallToFFixedX28 guard{};
   auto* state = reinterpret_cast<RuntimeState*>(argument);
   // This callback may be called from any state, make sure it runs in the runnable state.
   kotlin::SwitchThreadState(state->memoryState, kotlin::ThreadState::kRunnable, /* reentrant = */ true);
   deinitRuntime(state, false);
 }
-
 }  // namespace
 
 bool kotlin::initializeGlobalRuntimeIfNeeded() noexcept {
@@ -222,6 +244,9 @@ void Kotlin_shutdownRuntime() {
         // The main thread is not doing anything Kotlin anymore, but will stick around to cleanup C++ globals and the like.
         // Mark the thread native, and don't make the GC thread wait on it.
         kotlin::SwitchThreadState(runtime->memoryState, kotlin::ThreadState::kNative);
+        checkUseCRT<CheckMode::Slow>([&] {
+            DestroyCRTRuntime(runtime->memoryState); // CRT must be destroyed before C++ globals are.
+        });
         return;
     }
 
@@ -243,7 +268,7 @@ void Kotlin_shutdownRuntime() {
 
     bool canDestroyRuntime = true;
 
-    // TODO: When legacy mode is gone, this `if` will become unnecessary.
+    // TODO: When legacy mode is gone, this `if` will become `if (true)` and should be unwrapped.
     if (Kotlin_forceCheckedShutdown() || Kotlin_memoryLeakCheckerEnabled() || Kotlin_cleanersLeakCheckerEnabled()) {
         // First make sure workers are gone.
         WaitNativeWorkersTermination();
@@ -303,7 +328,7 @@ KInt Konan_Platform_getOsFamily() {
 #elif KONAN_WATCHOS
   return 8;
 #elif KONAN_OHOS
-  return 9;
+    return 9;
 #else
 #warning "Unknown platform"
   return 0;
@@ -442,8 +467,13 @@ static void CallInitGlobalAwaitInitialized(int *state) {
     }
     if (localState == FILE_FAILED_TO_INITIALIZE) ThrowFileFailedToInitializeException(nullptr);
 }
+struct GlobalInitAdapterGuard {
+    ALWAYS_INLINE GlobalInitAdapterGuard() { SaveStackFrameR2KGlobalInitAdapter(); }
+    ALWAYS_INLINE ~GlobalInitAdapterGuard() { RestoreStackFrameR2KGlobalInitAdapter(); }
+};
 
 NO_INLINE void CallInitGlobalPossiblyLock(int* state, void (*init)()) {
+    GlobalInitAdapterGuard adapterGuard;
     int localState = std_support::atomic_ref{*state}.load(std::memory_order_acquire);
     if (localState == FILE_INITIALIZED) return;
     if (localState == FILE_FAILED_TO_INITIALIZE)
@@ -459,6 +489,7 @@ NO_INLINE void CallInitGlobalPossiblyLock(int* state, void (*init)()) {
         // actual initialization
         try {
             CurrentFrameGuard guard;
+            InitGlobalsFrameGuard initGlobalsGuard;
             init();
         } catch (ExceptionObjHolder& e) {
             ObjHolder holder;
@@ -473,11 +504,13 @@ NO_INLINE void CallInitGlobalPossiblyLock(int* state, void (*init)()) {
 }
 
 void CallInitThreadLocal(int volatile* globalState, int* localState, void (*init)()) {
+    GlobalInitAdapterGuard adapterGuard;
     if (*localState == FILE_FAILED_TO_INITIALIZE || (globalState != nullptr && *globalState == FILE_FAILED_TO_INITIALIZE))
         ThrowFileFailedToInitializeException(nullptr);
     *localState = FILE_INITIALIZED;
     try {
         CurrentFrameGuard guard;
+        InitGlobalsFrameGuard initGlobalsGuard;
         init();
     } catch(ExceptionObjHolder& e) {
         ObjHolder holder;

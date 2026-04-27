@@ -8,7 +8,6 @@
 #include "Logging.hpp"
 #include "ObjectTestSupport.hpp"
 #include "Types.h"
-#include "KString.h"
 
 using kotlin::test_support::internal::createCleanerWorkerMock;
 using kotlin::test_support::internal::shutdownCleanerWorkerMock;
@@ -55,6 +54,8 @@ kotlin::test_support::TypeInfoHolder theRegularWeakReferenceImplTypeInfoHolder{
         kotlin::test_support::TypeInfoHolder::ObjectBuilder<kotlin::test_support::RegularWeakReferenceImplPayload>().addFlag(
                 TF_HAS_FINALIZER)};
 
+ArrayHeader theEmptyStringImpl = {theStringTypeInfoHolder.typeInfo(), /* element count */ 0};
+
 template <class T>
 struct KBox {
     ObjHeader header;
@@ -67,6 +68,7 @@ extern "C" {
 
 extern const int32_t Kotlin_needDebugInfo = 1;
 extern const int32_t Kotlin_runtimeAssertsMode = static_cast<int32_t>(kotlin::compiler::RuntimeAssertsMode::kPanic);
+extern const int32_t Kotlin_memoryManagerMode = static_cast<int32_t>(kotlin::compiler::MemoryManagerMode::kNative);
 #if KONAN_WINDOWS
 extern const int32_t Kotlin_disableMmap = 1;
 #else
@@ -83,7 +85,6 @@ extern const int32_t Kotlin_gcMarkSingleThreaded = 0;
 #endif
 extern const int32_t Kotlin_freezingChecksEnabled = 1;
 extern const int32_t Kotlin_freezingEnabled = 1;
-extern const int32_t Kotlin_latin1Strings = 1;
 
 extern const TypeInfo* theAnyTypeInfo = theAnyTypeInfoHolder.typeInfo();
 extern const TypeInfo* theArrayTypeInfo = theArrayTypeInfoHolder.typeInfo();
@@ -109,12 +110,8 @@ extern const TypeInfo* theRegularWeakReferenceImplTypeInfo = theRegularWeakRefer
 
 extern const ArrayHeader theEmptyArray = {theArrayTypeInfoHolder.typeInfo(), /* element count */ 0};
 
-static StringHeader theEmptyStringImpl =
-     {theStringTypeInfoHolder.typeInfo(), /* element count */ StringHeader::extraLength(0) / sizeof(KChar), /* hashcode */ 0, /* flags */ 0};
-
-
 OBJ_GETTER0(TheEmptyString) {
-    RETURN_OBJ(reinterpret_cast<KRef>(&theEmptyStringImpl));
+    RETURN_OBJ(theEmptyStringImpl.obj());
 }
 
 RUNTIME_NORETURN OBJ_GETTER(makeRegularWeakReferenceImpl, void*) {
@@ -216,7 +213,7 @@ void RUNTIME_NORETURN ThrowIncorrectDereferenceException() {
     throw std::runtime_error("Not implemented for tests");
 }
 
-void RUNTIME_NORETURN ThrowFileFailedToInitializeException(KRef reason) {
+void RUNTIME_NORETURN ThrowFileFailedToInitializeException() {
     throw std::runtime_error("Not implemented for tests");
 }
 

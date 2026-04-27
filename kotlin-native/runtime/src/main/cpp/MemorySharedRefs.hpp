@@ -35,7 +35,7 @@ class KRefSharedHolder {
   OBJ_GETTER0(describe) const;
 
  private:
-  ObjHeader* obj_;
+  mutable ObjHeader* obj_;
   union {
     ForeignRefContext context_; // Legacy MM.
     kotlin::mm::RawSpecialRef* ref_; // New MM.

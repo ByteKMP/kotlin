@@ -25,6 +25,8 @@
 #include "Common.h"
 #include "TypeInfo.h"
 #include "PointerBits.h"
+#include "MemoryManagerSwitch.hpp"
+#include "CRTFastpathUtils.hpp"
 #include "Utils.hpp"
 
 #if KONAN_NEED_SMALL_BINARY
@@ -35,23 +37,22 @@
   #define CODEGEN_INLINE_POLICY ALWAYS_INLINE
 #endif
 
-typedef enum {
+constexpr uint64_t kImmTypeInfoMask = 0x0000fffffffffffc; // CRT places language and forwarding tags in higher bits
+typedef enum : uint64_t {
   // Must match to permTag() in Kotlin.
   OBJECT_TAG_PERMANENT_CONTAINER = 1 << 0,
   OBJECT_TAG_NONTRIVIAL_CONTAINER = 1 << 1,
+  KOTLIN_OBJECT_TAG_MASK = (1 << 2) - 1,
   // Keep in sync with immTypeInfoMask in Kotlin.
-  OBJECT_TAG_MASK = (1 << 2) - 1
+  OBJECT_TAG_MASK = ~kImmTypeInfoMask
 } ObjectTag;
 
 struct ArrayHeader;
 struct MetaObjHeader;
 
 // Header of every object.
-#define OBJ_HEADER_FIELDS \
-  TypeInfo* typeInfoOrMeta_;
-
 struct ObjHeader {
-  OBJ_HEADER_FIELDS
+  TypeInfo* typeInfoOrMeta_;
 
   // Returns `nullptr` if it's not a meta object.
   static MetaObjHeader* AsMetaObject(TypeInfo* typeInfo) noexcept {
@@ -79,9 +80,11 @@ struct ObjHeader {
    * Hardware guaranties on many supported platforms doesn't allow this to happen.
    */
   const TypeInfo* type_info() const {
-      auto atomicTypeInfoPtr = kotlin::std_support::atomic_ref{clearPointerBits(typeInfoOrMetaRelaxed(), OBJECT_TAG_MASK)->typeInfo_};
+      auto typeInfoOrMeta = clearPointerBits(typeInfoOrMetaRelaxed(), OBJECT_TAG_MASK);
+      auto atomicTypeInfoPtr = kotlin::std_support::atomic_ref{typeInfoOrMeta->typeInfo_};
       const TypeInfo* typeInfo = atomicTypeInfoPtr.load(std::memory_order_relaxed);
       RuntimeAssert(typeInfo != nullptr, "TypeInfo ptr in object %p in null", this);
+      RuntimeAssert(!hasPointerBits(typeInfo, OBJECT_TAG_MASK), "TypeInfo ptr %p in object %p has non-zero tags", typeInfo, this);
       return typeInfo;
   }
 
@@ -109,7 +112,7 @@ struct ObjHeader {
 #endif
 
   inline bool local() const {
-    unsigned bits = getPointerBits(typeInfoOrMetaRelaxed(), OBJECT_TAG_MASK);
+    auto bits = getPointerBits(typeInfoOrMetaRelaxed(), OBJECT_TAG_MASK);
     return (bits & (OBJECT_TAG_PERMANENT_CONTAINER | OBJECT_TAG_NONTRIVIAL_CONTAINER)) ==
         (OBJECT_TAG_PERMANENT_CONTAINER | OBJECT_TAG_NONTRIVIAL_CONTAINER);
   }
@@ -123,25 +126,26 @@ struct ObjHeader {
     return hasPointerBits(typeInfoOrMetaRelaxed(), OBJECT_TAG_PERMANENT_CONTAINER);
   }
 
-  inline bool heap() const { return getPointerBits(typeInfoOrMetaRelaxed(), OBJECT_TAG_MASK) == 0; }
+  inline bool heap() const { return getPointerBits(typeInfoOrMetaRelaxed(), KOTLIN_OBJECT_TAG_MASK) == 0; }
 
   static MetaObjHeader* createMetaObject(ObjHeader* object);
   static void destroyMetaObject(ObjHeader* object);
 };
 static_assert(alignof(ObjHeader) <= kotlin::kObjectAlignment);
 
-// Header of value type array objects.
-// Element size is stored in instanceSize_ field of TypeInfo, negated.
-#define ARRAY_HEADER_FIELDS \
-  OBJ_HEADER_FIELDS \
-  uint32_t count_;
-
+// Header of value type array objects. Keep layout in sync with that of object header.
 struct ArrayHeader {
-  ARRAY_HEADER_FIELDS
+  TypeInfo* typeInfoOrMeta_;
+
+  const TypeInfo* type_info() const {
+    return obj()->type_info(); // Array hashCode is identityHashCode so arrays might have ExtraObject installed.
+  }
 
   ObjHeader* obj() { return reinterpret_cast<ObjHeader*>(this); }
   const ObjHeader* obj() const { return reinterpret_cast<const ObjHeader*>(this); }
-  const TypeInfo* type_info() const { return obj()->type_info(); }
+
+  // Elements count. Element size is stored in instanceSize_ field of TypeInfo, negated.
+  uint32_t count_;
 };
 static_assert(alignof(ArrayHeader) <= kotlin::kObjectAlignment);
 
@@ -167,19 +171,25 @@ struct RawSpecialRef;
 #ifdef __cplusplus
 extern "C" {
 #endif
+// Stackmap requires AS1 (address space 1) on pointer types in function signatures
+// to correctly identify heap references. However, applying AS1 throughout the runtime would require pervasive type changes.
+// We use AS1 when declaring the signatures and in the actual definition uses regular pointer
+typedef AS1 ObjHeader * HeapObjPtr;
+typedef const AS1 ObjHeader * ConstHeapObjPtr;
+typedef AS1 ObjHeader * AS1 * HeapDerivedPtr;
 
 #define OBJ_RESULT __result__
-#define OBJ_GETTER0(name) ObjHeader* name(ObjHeader** OBJ_RESULT)
-#define OBJ_GETTER(name, ...) ObjHeader* name(__VA_ARGS__, ObjHeader** OBJ_RESULT)
-#define RETURN_OBJ(value) { ObjHeader* __obj = value; \
+#define OBJ_GETTER0(name) HeapObjPtr name(HeapObjPtr* OBJ_RESULT)
+#define OBJ_GETTER(name, ...) HeapObjPtr name(__VA_ARGS__, HeapObjPtr* OBJ_RESULT)
+#define RETURN_OBJ(value) { HeapObjPtr __obj = value; \
     UpdateReturnRef(OBJ_RESULT, __obj);               \
     return __obj; }
 #define RETURN_RESULT_OF0(name) {       \
-    ObjHeader* __obj = name(OBJ_RESULT);  \
+    HeapObjPtr __obj = name(OBJ_RESULT);  \
     return __obj;                         \
   }
 #define RETURN_RESULT_OF(name, ...) {                   \
-    ObjHeader* __result = name(__VA_ARGS__, OBJ_RESULT);  \
+    HeapObjPtr __result = name(__VA_ARGS__, OBJ_RESULT);  \
     return __result;                                      \
   }
 
@@ -206,13 +216,15 @@ OBJ_GETTER(AllocInstance, const TypeInfo* type_info) RUNTIME_NOTHROW;
 
 OBJ_GETTER(AllocArrayInstance, const TypeInfo* type_info, int32_t elements);
 
-OBJ_GETTER(AllocStringInstance, int32_t elements);
+// Followings are the APIs used by the compiler, differences from the runtime counterpart, they have the enterFrame operations
+OBJ_GETTER(AllocInstanceForCI, const TypeInfo* type_info) RUNTIME_NOTHROW;
 
+OBJ_GETTER(AllocArrayInstanceForCI, const TypeInfo* type_info, int32_t elements);
 
 // `initialValue` may be `nullptr`, which signifies that the appropriate initial value was already
 // set by static initialization.
 // TODO: When global initialization becomes lazy, this signature won't do.
-void InitAndRegisterGlobal(ObjHeader** location, const ObjHeader* initialValue) RUNTIME_NOTHROW;
+void InitAndRegisterGlobal(HeapObjPtr* location, ConstHeapObjPtr initialValue) RUNTIME_NOTHROW;
 
 //
 // Object reference management.
@@ -246,52 +258,47 @@ enum class MemoryModel {
 // Controls the current memory model, is compile-time constant.
 extern const MemoryModel CurrentMemoryModel;
 
+// Reads heap/static data location.
+HeapObjPtr ReadHeapRef(HeapDerivedPtr location, HeapObjPtr thisPtr) RUNTIME_NOTHROW;
+// Reads volatile heap/static data location.
+HeapObjPtr ReadVolatileHeapRef(HeapDerivedPtr location, HeapObjPtr thisPtr) RUNTIME_NOTHROW;
 // Zeroes heap location.
-void ZeroHeapRef(ObjHeader** location) RUNTIME_NOTHROW;
+void ZeroHeapRef(HeapDerivedPtr location, HeapObjPtr thisPtr) RUNTIME_NOTHROW;
 // Zeroes an array.
-void ZeroArrayRefs(ArrayHeader* array) RUNTIME_NOTHROW;
+void ZeroArrayRefs(HeapObjPtr array) RUNTIME_NOTHROW;
 // Zeroes stack location.
-void ZeroStackRef(ObjHeader** location) RUNTIME_NOTHROW;
+void ZeroStackRef(HeapObjPtr* location) RUNTIME_NOTHROW;
 // Updates stack location.
-void UpdateStackRef(ObjHeader** location, const ObjHeader* object) RUNTIME_NOTHROW;
+void UpdateStackRef(HeapObjPtr* location, ConstHeapObjPtr object) RUNTIME_NOTHROW;
 // Updates heap/static data location.
-void UpdateHeapRef(ObjHeader** location, const ObjHeader* object) RUNTIME_NOTHROW;
+void UpdateHeapRef(HeapDerivedPtr location, ConstHeapObjPtr object, HeapObjPtr thisPtr) RUNTIME_NOTHROW;
 // Updates volatile heap/static data location.
-void UpdateVolatileHeapRef(ObjHeader** location, const ObjHeader* object) RUNTIME_NOTHROW;
-OBJ_GETTER(CompareAndSwapVolatileHeapRef, ObjHeader** location, ObjHeader* expectedValue, ObjHeader* newValue) RUNTIME_NOTHROW;
-bool CompareAndSetVolatileHeapRef(ObjHeader** location, ObjHeader* expectedValue, ObjHeader* newValue) RUNTIME_NOTHROW;
-OBJ_GETTER(GetAndSetVolatileHeapRef, ObjHeader** location, ObjHeader* newValue) RUNTIME_NOTHROW;
-ObjHeader* ReadRef(ObjHeader** p) RUNTIME_NOTHROW;
-void copyObjIncludePtr(ObjHeader** p, int type = 0) RUNTIME_NOTHROW;
-void copyObj(ObjHeader* object, ObjHeader** newObjAddr, int type = 0) RUNTIME_NOTHROW;
-void updateWeakRef(ObjHeader* object) RUNTIME_NOTHROW;
-void setWeakRefGcRoot(ObjHeader* object) RUNTIME_NOTHROW;
-uint64_t computeObjectSize(const TypeInfo* typeInfo) RUNTIME_NOTHROW;
-uint64_t computeArraySize(const TypeInfo* typeInfo, uint32_t size) RUNTIME_NOTHROW;
-uint32_t generateIdentityHashCode() RUNTIME_NOTHROW;
-uint32_t getHashCode(ObjHeader* obj) RUNTIME_NOTHROW;
+void UpdateVolatileHeapRef(HeapDerivedPtr location, ConstHeapObjPtr object, HeapObjPtr thisPtr) RUNTIME_NOTHROW;
+OBJ_GETTER(CompareAndSwapVolatileHeapRef, HeapDerivedPtr location, HeapObjPtr expectedValue, HeapObjPtr newValue, HeapObjPtr thisPtr) RUNTIME_NOTHROW;
+bool CompareAndSetVolatileHeapRef(HeapDerivedPtr location, HeapObjPtr expectedValue, HeapObjPtr newValue, HeapObjPtr thisPtr) RUNTIME_NOTHROW;
+OBJ_GETTER(GetAndSetVolatileHeapRef, HeapDerivedPtr location, HeapObjPtr newValue, HeapObjPtr thisPtr) RUNTIME_NOTHROW;
 
 // Updates heap/static data in one array.
 void UpdateHeapRefsInsideOneArray(const ArrayHeader* array, int fromIndex, int toIndex, int count) RUNTIME_NOTHROW;
 // Updates location if it is null, atomically.
 // Updates reference in return slot.
-void UpdateReturnRef(ObjHeader** returnSlot, const ObjHeader* object) RUNTIME_NOTHROW;
-OBJ_GETTER(ReadHeapRefNoLock, ObjHeader* object, int32_t index);
+void UpdateReturnRef(HeapObjPtr* returnSlot, ConstHeapObjPtr object) RUNTIME_NOTHROW;
+OBJ_GETTER(ReadHeapRefNoLock, HeapObjPtr object, int32_t index);
 // Called on frame enter, if it has object slots.
-void EnterFrame(ObjHeader** start, int parameters, int count) RUNTIME_NOTHROW;
+void EnterFrame(HeapObjPtr* start, int parameters, int count) RUNTIME_NOTHROW;
 // Called on frame leave, if it has object slots.
-void LeaveFrame(ObjHeader** start, int parameters, int count) RUNTIME_NOTHROW;
+void LeaveFrame(HeapObjPtr* start, int parameters, int count) RUNTIME_NOTHROW;
 // Set current frame in case if exception caught.
-void SetCurrentFrame(ObjHeader** start) RUNTIME_NOTHROW;
+void SetCurrentFrame(HeapObjPtr* start) RUNTIME_NOTHROW;
 FrameOverlay* getCurrentFrame() RUNTIME_NOTHROW;
-ALWAYS_INLINE void CheckCurrentFrame(ObjHeader** frame) RUNTIME_NOTHROW;
+ALWAYS_INLINE void CheckCurrentFrame(HeapObjPtr* frame) RUNTIME_NOTHROW;
 
 // Clears object subgraph references from memory subsystem, and optionally
 // checks if subgraph referenced by given root is disjoint from the rest of
 // object graph, i.e. no external references exists.
-bool ClearSubgraphReferences(ObjHeader* root, bool checked) RUNTIME_NOTHROW;
+bool ClearSubgraphReferences(HeapObjPtr root, bool checked) RUNTIME_NOTHROW;
 // Creates a stable pointer out of the object.
-void* CreateStablePointer(ObjHeader* obj) RUNTIME_NOTHROW;
+void* CreateStablePointer(HeapObjPtr obj) RUNTIME_NOTHROW;
 // Disposes a stable pointer to the object.
 void DisposeStablePointer(void* pointer) RUNTIME_NOTHROW;
 // Translate stable pointer to object reference.
@@ -299,12 +306,12 @@ OBJ_GETTER(DerefStablePointer, void*) RUNTIME_NOTHROW;
 // Move stable pointer ownership.
 OBJ_GETTER(AdoptStablePointer, void*) RUNTIME_NOTHROW;
 // Check mutability state.
-void MutationCheck(ObjHeader* obj);
-void CheckLifetimesConstraint(ObjHeader* obj, ObjHeader* pointee) RUNTIME_NOTHROW;
+void MutationCheck(HeapObjPtr obj);
+void CheckLifetimesConstraint(HeapObjPtr obj, HeapObjPtr pointee) RUNTIME_NOTHROW;
 // Freeze object subgraph.
-void FreezeSubgraph(ObjHeader* obj);
+void FreezeSubgraph(HeapObjPtr obj);
 // Ensure this object shall block freezing.
-void EnsureNeverFrozen(ObjHeader* obj);
+void EnsureNeverFrozen(HeapObjPtr obj);
 // Add TLS object storage, called by the generated code.
 void AddTLSRecord(MemoryState* memory, void** key, int size) RUNTIME_NOTHROW;
 // Allocate storage for TLS. `AddTLSRecord` cannot be called after this.
@@ -312,47 +319,34 @@ void CommitTLSStorage(MemoryState* memory) RUNTIME_NOTHROW;
 // Clear TLS object storage.
 void ClearTLS(MemoryState* memory) RUNTIME_NOTHROW;
 // Lookup element in TLS object storage.
-ObjHeader** LookupTLS(void** key, int index) RUNTIME_NOTHROW;
+HeapObjPtr* LookupTLS(void** key, int index) RUNTIME_NOTHROW;
 
 // APIs for the async GC.
 void GC_RegisterWorker(void* worker) RUNTIME_NOTHROW;
 void GC_UnregisterWorker(void* worker) RUNTIME_NOTHROW;
 void GC_CollectorCallback(void* worker) RUNTIME_NOTHROW;
 
-void Kotlin_native_internal_GC_collect(ObjHeader*);
-void Kotlin_native_internal_GC_schedule(ObjHeader*);
-void Kotlin_native_internal_GC_conservativeCompactCollect(ObjHeader*);
-void Kotlin_native_internal_GC_conservativeCompactSchedule(ObjHeader*);
-void Kotlin_native_internal_GC_onAppStateChange(ObjHeader*, size_t state);
-void Kotlin_native_internal_GC_collectCyclic(ObjHeader*);
-void Kotlin_native_internal_GC_suspend(ObjHeader*);
-void Kotlin_native_internal_GC_resume(ObjHeader*);
-void Kotlin_native_internal_GC_stop(ObjHeader*);
-void Kotlin_native_internal_GC_start(ObjHeader*);
-void Kotlin_native_internal_GC_setThreshold(ObjHeader*, int32_t value);
-int32_t Kotlin_native_internal_GC_getThreshold(ObjHeader*);
-void Kotlin_native_internal_GC_setCollectCyclesThreshold(ObjHeader*, int64_t value);
-int64_t Kotlin_native_internal_GC_getCollectCyclesThreshold(ObjHeader*);
-void Kotlin_native_internal_GC_setThresholdAllocations(ObjHeader*, int64_t value);
-int64_t Kotlin_native_internal_GC_getThresholdAllocations(ObjHeader*);
-void Kotlin_native_internal_GC_setTuneThreshold(ObjHeader*, bool value);
-bool Kotlin_native_internal_GC_getTuneThreshold(ObjHeader*);
-int64_t Kotlin_native_internal_GC_getRegularGCIntervalMicroseconds(ObjHeader*);
-void Kotlin_native_internal_GC_setRegularGCIntervalMicroseconds(ObjHeader*, int64_t value);
-void Kotlin_native_internal_GC_setSmartGC(ObjHeader*, bool value);
-bool Kotlin_native_internal_GC_getSmartGC(ObjHeader*);
-void Kotlin_native_internal_GC_setCompactSize(ObjHeader*, size_t size);
-size_t Kotlin_native_internal_GC_getCompactSize(ObjHeader*);
-void Kotlin_native_internal_GC_setCompactRatio(ObjHeader*, float ratio);
-float Kotlin_native_internal_GC_getCompactRatio(ObjHeader*);
-OBJ_GETTER(Kotlin_native_internal_GC_detectCycles, ObjHeader*);
-OBJ_GETTER(Kotlin_native_internal_GC_findCycle, ObjHeader*, ObjHeader* root);
-bool Kotlin_native_internal_GC_getCyclicCollector(ObjHeader* gc);
-void Kotlin_native_internal_GC_setCyclicCollector(ObjHeader* gc, bool value);
-RUNTIME_NOTHROW bool Kotlin_native_runtime_Debugging_dumpMemory(ObjHeader*, int fd);
+void Kotlin_native_internal_GC_collect(HeapObjPtr);
+void Kotlin_native_internal_GC_collectCyclic(HeapObjPtr);
+void Kotlin_native_internal_GC_suspend(HeapObjPtr);
+void Kotlin_native_internal_GC_resume(HeapObjPtr);
+void Kotlin_native_internal_GC_stop(HeapObjPtr);
+void Kotlin_native_internal_GC_start(HeapObjPtr);
+void Kotlin_native_internal_GC_setThreshold(HeapObjPtr, int32_t value);
+int32_t Kotlin_native_internal_GC_getThreshold(HeapObjPtr);
+void Kotlin_native_internal_GC_setCollectCyclesThreshold(HeapObjPtr, int64_t value);
+int64_t Kotlin_native_internal_GC_getCollectCyclesThreshold(HeapObjPtr);
+void Kotlin_native_internal_GC_setThresholdAllocations(HeapObjPtr, int64_t value);
+int64_t Kotlin_native_internal_GC_getThresholdAllocations(HeapObjPtr);
+void Kotlin_native_internal_GC_setTuneThreshold(HeapObjPtr, bool value);
+bool Kotlin_native_internal_GC_getTuneThreshold(HeapObjPtr);
+OBJ_GETTER(Kotlin_native_internal_GC_detectCycles, HeapObjPtr);
+OBJ_GETTER(Kotlin_native_internal_GC_findCycle, HeapObjPtr, HeapObjPtr root);
+bool Kotlin_native_internal_GC_getCyclicCollector(HeapObjPtr gc);
+void Kotlin_native_internal_GC_setCyclicCollector(HeapObjPtr gc, bool value);
 
-bool Kotlin_Any_isShareable(ObjHeader* thiz);
-void Kotlin_Any_share(ObjHeader* thiz);
+bool Kotlin_Any_isShareable(HeapObjPtr thiz);
+void Kotlin_Any_share(HeapObjPtr thiz);
 void PerformFullGC(MemoryState* memory) RUNTIME_NOTHROW;
 
 void CheckGlobalsAccessible();
@@ -361,7 +355,7 @@ void CheckGlobalsAccessible();
 CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void Kotlin_mm_switchThreadStateNative();
 // Sets state of the current thread to RUNNABLE (used by the new MM).
 CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void Kotlin_mm_switchThreadStateRunnable();
-// No-inline versions of the functions above are used in debug mode to workaround KT-67567 
+// No-inline versions of the functions above are used in debug mode to workaround KT-67567
 // by outlining certain CAS instructions from user code:
 NO_INLINE RUNTIME_NOTHROW void Kotlin_mm_switchThreadStateNative_debug();
 NO_INLINE RUNTIME_NOTHROW void Kotlin_mm_switchThreadStateRunnable_debug();
@@ -370,8 +364,133 @@ NO_INLINE RUNTIME_NOTHROW void Kotlin_mm_switchThreadStateRunnable_debug();
 CODEGEN_INLINE_POLICY void Kotlin_mm_safePointFunctionPrologue() RUNTIME_NOTHROW;
 CODEGEN_INLINE_POLICY void Kotlin_mm_safePointWhileLoopBody() RUNTIME_NOTHROW;
 
-RUNTIME_NOTHROW void DisposeRegularWeakReferenceImpl(ObjHeader* counter);
+// Frame overlay kind categorizes stack frame transitions.
+// Bit 7 (0x80) indicates whether the PREVIOUS frame is unmanaged Native (user C++) code.
+// This determines whether stack traversal should stop (bit 7=1) or continue (bit 7=0).
+//
+// Frame type definitions:
+// - Runtime (R): Kotlin runtime C++ code - managed, trusted
+// - Kotlin (K): Kotlin compiled code - managed, trusted
+// - Native (N): User-defined C++ code - unmanaged, untrusted
+enum class FrameKind : uint8_t {
+    // Managed frames (bit 7 = 0) - previous frame is managed (K or R)
+    // These frames should be traversed during GC stack walking
 
+    // Helper mask (bit 6 = 1) - current frame is C++ (Runtime or User Native)
+    // This bit is set for frames that are NOT pure Kotlin code (i.e., C++ runtime or user native code)
+    kCppFrameMask = 0x40,
+
+    // K2R: Kotlin calling Runtime
+    kK2X = 1, // Kotlin to External (K2X stub)
+    kWeakRef = kCppFrameMask | 2, // Kotlin to Runtime for weak ref
+    kSafePoint = 3, // Kotlin to Runtime for GC safepoint
+
+    // K2N: Kotlin calling Native
+    kNativeState = 4, // Kotlin to Native state transition
+
+    // R2K: Runtime calling Kotlin
+    kRuntimeToKotlin = 5, // Runtime C++ calling @ExportForCppRuntime Kotlin functions
+    kInitGlobals = kCppFrameMask | 6, // Runtime C++ calling Kotlin global initializers
+    kWorkerJob = kCppFrameMask | 7, // Runtime C++ calling Kotlin worker job functions
+    kGlobalInitAdapter = kCppFrameMask | 8, // Runtime C++ adapter for global initialization (Runtime-to-Kotlin)
+
+    // Unmanaged frames (bit 7 = 1) - previous frame is unmanaged Native (user C++)
+    // Stack traversal should STOP at these frames (previous frame is untrusted)
+    kUnmanagedMask = 0x80,
+
+    // N2K: Native (user C++) calling Kotlin
+    kCExport = kUnmanagedMask | kCppFrameMask | 0, // User C++ calling C export functions
+    kBoxing = kUnmanagedMask | kCppFrameMask | 1, // User C++ calling boxing API
+    kUnboxing = kUnmanagedMask | kCppFrameMask | 2, // User C++ calling unboxing API
+    kDisposeStableRef = kUnmanagedMask | kCppFrameMask | 3, // User C++ calling dispose API
+    kIsInstance = kUnmanagedMask | kCppFrameMask | 4, // User C++ calling type check API
+    kClassInstance = kUnmanagedMask | kCppFrameMask | 5, // User C++ calling class instance API
+    kEnumEntry = kUnmanagedMask | kCppFrameMask | 6, // User C++ calling enum entry API
+};
+
+// Helper function to check if the previous frame is unmanaged Native code
+// Returns true if stack traversal should stop (previous frame is user C++ code)
+constexpr inline bool IsPreviousFrameUnmanaged(FrameKind kind) noexcept {
+    return (static_cast<uint8_t>(kind) & static_cast<uint8_t>(FrameKind::kUnmanagedMask)) != 0;
+}
+
+// Helper function to check if the current frame is native or runtime
+constexpr inline bool IsKotlinFrame(FrameKind kind) noexcept {
+    return (static_cast<uint8_t>(kind) & static_cast<uint8_t>(FrameKind::kCppFrameMask)) == 0;
+}
+
+// Helper to determine if a frame kind represents entering Kotlin (Entry)
+constexpr inline bool IsEntryFrame(FrameKind kind) noexcept {
+    return kind == FrameKind::kRuntimeToKotlin || kind == FrameKind::kInitGlobals ||
+           kind == FrameKind::kWorkerJob || IsPreviousFrameUnmanaged(kind);
+}
+
+// Helper to determine if a frame kind represents leaving Kotlin (Exit)
+constexpr inline bool IsExitFrame(FrameKind kind) noexcept {
+    // Managed frames that are NOT Entry frames are generally exits (Kotlin -> Native/Runtime)
+    // exceptions: kNativeState is Kotlin -> Native.
+    switch (kind) {
+        case FrameKind::kK2X:
+        case FrameKind::kWeakRef:
+        case FrameKind::kSafePoint:
+        case FrameKind::kNativeState:
+        case FrameKind::kGlobalInitAdapter:
+            return true;
+        default:
+            return false;
+    }
+}
+
+RUNTIME_NOTHROW void DisposeRegularWeakReferenceImpl(HeapObjPtr counter);
+
+RUNTIME_NOTHROW void SaveStackFrameR2KExportForCppRuntime();
+RUNTIME_NOTHROW void RestoreStackFrameR2KExportForCppRuntime();
+
+RUNTIME_NOTHROW void SaveStackFrameK2RK2X();
+RUNTIME_NOTHROW void RestoreStackFrameK2RK2X();
+
+RUNTIME_NOTHROW void SaveStackFrameK2NNativeState();
+RUNTIME_NOTHROW void RestoreStackFrameK2NNativeState();
+
+RUNTIME_NOTHROW void SaveStackFrameK2RWeakRef();
+RUNTIME_NOTHROW void RestoreStackFrameK2RWeakRef();
+
+RUNTIME_NOTHROW void SaveStackFrameK2RSafePoint();
+RUNTIME_NOTHROW void RestoreStackFrameK2RSafePoint();
+
+RUNTIME_NOTHROW void SaveStackFrameR2KInitGlobals();
+RUNTIME_NOTHROW void RestoreStackFrameR2KInitGlobals();
+
+RUNTIME_NOTHROW void SaveStackFrameR2KGlobalInitAdapter();
+RUNTIME_NOTHROW void RestoreStackFrameR2KGlobalInitAdapter();
+
+RUNTIME_NOTHROW void SaveStackFrameR2KWorkerJob();
+RUNTIME_NOTHROW void RestoreStackFrameR2KWorkerJob();
+
+RUNTIME_NOTHROW void SaveStackFrameN2KBoxing();
+RUNTIME_NOTHROW void RestoreStackFrameN2KBoxing();
+
+RUNTIME_NOTHROW void SaveStackFrameN2KDisposeStableRef();
+RUNTIME_NOTHROW void RestoreStackFrameN2KDisposeStableRef();
+
+RUNTIME_NOTHROW void SaveStackFrameN2KIsInstance();
+RUNTIME_NOTHROW void RestoreStackFrameN2KIsInstance();
+
+RUNTIME_NOTHROW void SaveStackFrameN2KUnboxing();
+RUNTIME_NOTHROW void RestoreStackFrameN2KUnboxing();
+
+RUNTIME_NOTHROW void SaveStackFrameN2KClassInstance();
+RUNTIME_NOTHROW void RestoreStackFrameN2KClassInstance();
+
+RUNTIME_NOTHROW void SaveStackFrameN2KEnumEntry();
+RUNTIME_NOTHROW void RestoreStackFrameN2KEnumEntry();
+
+RUNTIME_NOTHROW void SaveStackFrameN2KCExport();
+RUNTIME_NOTHROW void RestoreStackFrameN2KCExport();
+RUNTIME_NOTHROW void RestoreStackFrameN2KCExportCatch();
+
+RUNTIME_NOTHROW ALWAYS_INLINE void SaveX28();
+RUNTIME_NOTHROW ALWAYS_INLINE void RestoreX28();
 #ifdef __cplusplus
 }
 #endif
@@ -391,7 +510,7 @@ class ObjHolder {
      EnterFrame(frame(), 0, sizeof(*this)/sizeof(void*));
    }
 
-   explicit ObjHolder(const ObjHeader* obj) {
+   explicit ObjHolder(ConstHeapObjPtr obj) {
      EnterFrame(frame(), 0, sizeof(*this)/sizeof(void*));
      ::UpdateStackRef(slot(), obj);
    }
@@ -400,28 +519,28 @@ class ObjHolder {
      LeaveFrame(frame(), 0, sizeof(*this)/sizeof(void*));
    }
 
-   ObjHeader* obj() { return obj_; }
+   HeapObjPtr obj() { return obj_; }
 
-   const ObjHeader* obj() const { return obj_; }
+   ConstHeapObjPtr obj() const { return obj_; }
 
-   ObjHeader** slot() {
+   HeapObjPtr* slot() {
      return &obj_;
    }
 
    void clear() { ::ZeroStackRef(&obj_); }
 
  private:
-   ObjHeader** frame() { return reinterpret_cast<ObjHeader**>(&frame_); }
+   HeapObjPtr* frame() { return reinterpret_cast<HeapObjPtr*>(&frame_); }
 
    FrameOverlay frame_;
-   ObjHeader* obj_;
+   HeapObjPtr obj_;
 };
 
 class ExceptionObjHolder {
 public:
-    static void Throw(ObjHeader* exception) RUNTIME_NORETURN;
+    static void Throw(HeapObjPtr exception) RUNTIME_NORETURN;
 
-    ObjHeader* GetExceptionObject() noexcept;
+    HeapObjPtr GetExceptionObject() noexcept;
 
     // Exceptions are not on a hot path, so having virtual dispatch is fine.
     virtual ~ExceptionObjHolder() = default;
@@ -531,12 +650,13 @@ private:
     MemoryState* thread_;
     ThreadState oldState_;
     bool reentrant_;
+    common::CallToFFixedX28 guard{};
 };
 
 class CurrentFrameGuard : Pinned {
 public:
     CurrentFrameGuard() : frame_(getCurrentFrame()) {}
-    ~CurrentFrameGuard() { SetCurrentFrame(reinterpret_cast<ObjHeader**>(frame_)); }
+    ~CurrentFrameGuard() { SetCurrentFrame(reinterpret_cast<HeapObjPtr*>(frame_)); }
 private:
     FrameOverlay* frame_;
 };
@@ -555,6 +675,8 @@ public:
         if (kotlin::mm::IsCurrentThreadRegistered()) {
             backingGuard_ = kotlin::ThreadStateGuard(kotlin::ThreadState::kNative, reentrant);
         }
+    }
+    ~NativeOrUnregisteredThreadGuard() noexcept {
     }
 
 private:
@@ -575,8 +697,8 @@ void compactObjectPoolInCurrentThread() noexcept;
 
 } // namespace kotlin
 
-RUNTIME_NOTHROW ALWAYS_INLINE extern "C" void Kotlin_processObjectInMark(void* state, ObjHeader* object);
-RUNTIME_NOTHROW ALWAYS_INLINE extern "C" void Kotlin_processArrayInMark(void* state, ObjHeader* object);
-RUNTIME_NOTHROW ALWAYS_INLINE extern "C" void Kotlin_processEmptyObjectInMark(void* state, ObjHeader* object);
+RUNTIME_NOTHROW ALWAYS_INLINE extern "C" void Kotlin_processObjectInMark(void* state, HeapObjPtr object);
+RUNTIME_NOTHROW ALWAYS_INLINE extern "C" void Kotlin_processArrayInMark(void* state, HeapObjPtr object);
+RUNTIME_NOTHROW ALWAYS_INLINE extern "C" void Kotlin_processEmptyObjectInMark(void* state, HeapObjPtr object);
 
 #endif // RUNTIME_MEMORY_H

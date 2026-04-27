@@ -458,30 +458,6 @@ The default value is 1."""
     )
     var manifestNativeTargets: Array<String>? = null
 
-    @Argument(value = "-Xllvm-profdata", description = "Path to an LLVM profdata file that was generated from previous compilation")
-    var llvmProfdataPath: String? = null
-
-    @Argument(value = "-Xllvm-profdata-debug-info", description = "Path to the debug info to correlate with '-Xllvm-profdata'")
-    var llvmProfdataDebugInfoPath: String? = null
-
-    @Argument(value = "-Xhot-function-percent", description = "Percentage of top functions from '-Xllvm-profdata', rest are attributed with minsize")
-    var hotFunctionPercentage: String = "10"
-
-    @Argument(
-        value = "-Xparallel-build-library-cache",
-        description = "Enable parallel library cache building. When enabled, libraries at the same dependency level will be built in parallel."
-    )
-    var parallelBuildLibraryCache: Boolean = true
-
-    @Argument(
-        value = "-Xparallel-cache-threads",
-        valueDescription = "<N>",
-        description = """Number of threads for parallel library cache building.
-0 means use an auto-calculated value based on CPU cores (recommended).
-The default value is 0 (auto)."""
-    )
-    var parallelCacheThreads: String = "0"
-
     override fun configureAnalysisFlags(collector: MessageCollector, languageVersion: LanguageVersion): MutableMap<AnalysisFlag<*>, Any> =
         super.configureAnalysisFlags(collector, languageVersion).also {
             val optInList = it[AnalysisFlags.optIn] as List<*>

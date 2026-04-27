@@ -26,6 +26,8 @@ open class HostManager() {
         experimental: Boolean = false
     ) : this()
 
+    var preferMinimalTargets = false
+
     val targetValues: List<KonanTarget> by lazy { KonanTarget.predefinedTargets.values.toList() }
 
     val targets = targetValues.associateBy { it.visibleName }
@@ -56,7 +58,8 @@ open class HostManager() {
         ANDROID_X86,
         ANDROID_X64,
         ANDROID_ARM32,
-        ANDROID_ARM64
+        ANDROID_ARM64,
+        OHOS_ARM64
     )
 
     private val appleTargets = setOf(
@@ -75,19 +78,36 @@ open class HostManager() {
         TVOS_SIMULATOR_ARM64,
     )
 
-    private val ohosTargets = setOf(
-        OHOS_ARM64
+    val enabledByHost: Map<KonanTarget, Set<KonanTarget>> = mapOf(
+        LINUX_X64 to commonTargets,
+        MINGW_X64 to commonTargets,
+        MACOS_X64 to commonTargets + appleTargets,
+        MACOS_ARM64 to commonTargets + appleTargets
     )
 
-    val enabledByHost: Map<KonanTarget, Set<KonanTarget>> = mapOf(
-        LINUX_X64 to commonTargets + ohosTargets,
-        MINGW_X64 to commonTargets + ohosTargets,
-        MACOS_X64 to commonTargets + appleTargets + ohosTargets,
-        MACOS_ARM64 to commonTargets + appleTargets + ohosTargets
+    private val minimalTargets = setOf(
+        OHOS_ARM64,
+//        MACOS_X64,
+        MACOS_ARM64,
+        IOS_ARM64,
+//        IOS_X64,
+        IOS_SIMULATOR_ARM64
+    )
+
+    val enabledMinimalByHost: Map<KonanTarget, Set<KonanTarget>> = mapOf(
+        MACOS_X64 to minimalTargets,
+        MACOS_ARM64 to minimalTargets
     )
 
     val enabled: List<KonanTarget>
-        get() = enabledByHost[host]?.toList() ?: throw TargetSupportException("Unknown host platform: $host")
+        get() {
+            val targets = if (preferMinimalTargets) {
+                enabledMinimalByHost[host] ?: enabledByHost[host]
+            } else {
+                enabledByHost[host]
+            }
+            return targets?.toList() ?: throw TargetSupportException("Unknown host platform: $host")
+        }
 
     fun isEnabled(target: KonanTarget) = enabled.contains(target)
 
@@ -193,8 +213,7 @@ open class HostManager() {
             "ipad" to "ios_arm64",
             "ios" to "ios_arm64",
             "iphone_sim" to "ios_x64",
-            "mingw" to "mingw_x64",
-            "ohos" to "ohos_arm64"
+            "mingw" to "mingw_x64"
         )
 
         private val targetAliases: Map<String, List<String>> by lazy {

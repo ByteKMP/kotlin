@@ -8,7 +8,6 @@
 #include "GC.hpp"
 
 #include "ConcurrentMarkAndSweep.hpp"
-
 namespace kotlin {
 namespace gc {
 
@@ -18,6 +17,7 @@ public:
         gc_(allocator, gcScheduler, compiler::gcMutatorsCooperate(), compiler::auxGCThreads()) {}
 
     ConcurrentMarkAndSweep& gc() noexcept { return gc_; }
+    // stackMap::StackMap &stackMap() noexcept { return stackMap_; }
 
 private:
     ConcurrentMarkAndSweep gc_;

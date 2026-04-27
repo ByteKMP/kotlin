@@ -286,7 +286,24 @@ internal class CAdapterApiExporter(
     |void Kotlin_initRuntimeIfNeeded();
     |void Kotlin_mm_switchThreadStateRunnable() RUNTIME_NOTHROW;
     |void Kotlin_mm_switchThreadStateNative() RUNTIME_NOTHROW;
+    |void SaveStackFrameN2KBoxing() RUNTIME_NOTHROW;
+    |void RestoreStackFrameN2KBoxing() RUNTIME_NOTHROW;
+    |void SaveStackFrameN2KDisposeStableRef() RUNTIME_NOTHROW;
+    |void RestoreStackFrameN2KDisposeStableRef() RUNTIME_NOTHROW;
+    |void SaveStackFrameN2KIsInstance() RUNTIME_NOTHROW;
+    |void RestoreStackFrameN2KIsInstance() RUNTIME_NOTHROW;
+    |void SaveStackFrameN2KUnboxing() RUNTIME_NOTHROW;
+    |void RestoreStackFrameN2KUnboxing() RUNTIME_NOTHROW;
+    |void SaveStackFrameN2KClassInstance() RUNTIME_NOTHROW;
+    |void RestoreStackFrameN2KClassInstance() RUNTIME_NOTHROW;
+    |void SaveStackFrameN2KEnumEntry() RUNTIME_NOTHROW;
+    |void RestoreStackFrameN2KEnumEntry() RUNTIME_NOTHROW;
+    |void SaveStackFrameN2KCExport() RUNTIME_NOTHROW;
+    |void RestoreStackFrameN2KCExport() RUNTIME_NOTHROW;
+    |void RestoreStackFrameN2KCExportCatch() RUNTIME_NOTHROW;
     |void HandleCurrentExceptionWhenLeavingKotlinCode();
+    |void SaveX28();
+    |void RestoreX28();
     |
     |KObjHeader* CreateStringFromCString(const char*, KObjHeader**);
     |char* CreateCStringFromString(const KObjHeader*);
@@ -330,19 +347,36 @@ internal class CAdapterApiExporter(
     |   ScopedRunnableState& operator=(ScopedRunnableState&&) = delete;
     |};
     |
+    |class ScopedFastPathGuard {
+    |public:
+    |   ScopedFastPathGuard() noexcept { SaveX28(); }
+    |   ~ScopedFastPathGuard() { RestoreX28(); }
+    |   ScopedFastPathGuard(const ScopedFastPathGuard&) = delete;
+    |   ScopedFastPathGuard(ScopedFastPathGuard&&) = delete;
+    |   ScopedFastPathGuard& operator=(const ScopedFastPathGuard&) = delete;
+    |   ScopedFastPathGuard& operator=(ScopedFastPathGuard&&) = delete;
+    |};
+    |
     |static void DisposeStablePointerImpl(${prefix}_KNativePtr ptr) {
+    |  ScopedFastPathGuard fastPathGuard;
     |  Kotlin_initRuntimeIfNeeded();
     |  ScopedRunnableState stateGuard;
+    |  SaveStackFrameN2KDisposeStableRef();
     |  DisposeStablePointer(ptr);
+    |  RestoreStackFrameN2KDisposeStableRef();
     |}
     |static void DisposeStringImpl(const char* ptr) {
     |  DisposeCString((char*)ptr);
     |}
     |static ${prefix}_KBoolean IsInstanceImpl(${prefix}_KNativePtr ref, const ${prefix}_KType* type) {
+    |  ScopedFastPathGuard fastPathGuard;
     |  Kotlin_initRuntimeIfNeeded();
     |  ScopedRunnableState stateGuard;
     |  KObjHolder holder;
-    |  return IsInstanceInternal(DerefStablePointer(ref, holder.slot()), (const KTypeInfo*)type);
+    |  SaveStackFrameN2KIsInstance();
+    |  ${prefix}_KBoolean ans = IsInstanceInternal(DerefStablePointer(ref, holder.slot()), (const KTypeInfo*)type);
+    |  RestoreStackFrameN2KIsInstance();
+    |  return ans;
     |}
     """.trimMargin())
         predefinedTypes.forEach {
@@ -354,20 +388,28 @@ internal class CAdapterApiExporter(
             val argument = if (needArgument) "value, " else ""
             output("extern \"C\" KObjHeader* Kotlin_box${it.shortNameForPredefinedType}($parameter$maybeComma KObjHeader**);")
             output("static ${typeTranslator.translateType(nullableIt)} ${it.createNullableNameForPredefinedType}Impl($parameter) {")
+            output("ScopedFastPathGuard fastPathGuard;", 1)
             output("Kotlin_initRuntimeIfNeeded();", 1)
             output("ScopedRunnableState stateGuard;", 1)
             output("KObjHolder result_holder;", 1)
+            output("SaveStackFrameN2KBoxing();", 1)
             output("KObjHeader* result = Kotlin_box${it.shortNameForPredefinedType}($argument result_holder.slot());", 1)
-            output("return ${typeTranslator.translateType(nullableIt)} { .pinned = CreateStablePointer(result) };", 1)
+            output("${typeTranslator.translateType(nullableIt)} ans = ${typeTranslator.translateType(nullableIt)} { .pinned = CreateStablePointer(result) };", 1)
+            output("RestoreStackFrameN2KBoxing();", 1)
+            output("return ans;", 1)
             output("}")
 
             if (!it.isUnit()) {
                 output("extern \"C\" ${typeTranslator.translateType(it)} Kotlin_unbox${it.shortNameForPredefinedType}(KObjHeader*);")
                 output("static ${typeTranslator.translateType(it)} ${it.createGetNonNullValueOfPredefinedType}Impl(${typeTranslator.translateType(nullableIt)} value) {")
+                output("ScopedFastPathGuard fastPathGuard;", 1)
                 output("Kotlin_initRuntimeIfNeeded();", 1)
                 output("ScopedRunnableState stateGuard;", 1)
                 output("KObjHolder value_holder;", 1)
-                output("return Kotlin_unbox${it.shortNameForPredefinedType}(DerefStablePointer(value.pinned, value_holder.slot()));", 1)
+                output("SaveStackFrameN2KUnboxing();", 1)
+                output("${typeTranslator.translateType(it)} ans = Kotlin_unbox${it.shortNameForPredefinedType}(DerefStablePointer(value.pinned, value_holder.slot()));", 1)
+                output("RestoreStackFrameN2KUnboxing();", 1)
+                output("return ans;", 1)
                 output("}")
             }
         }

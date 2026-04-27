@@ -346,7 +346,8 @@ void Kotlin_objc_autoreleasePoolPop(void* ptr) {
 
 id Kotlin_objc_allocWithZone(Class clazz) {
   kotlin::ThreadStateGuard guard(kotlin::ThreadState::kNative);
-  return objc_allocWithZone(clazz);
+  id object = objc_allocWithZone(clazz);
+  return object;
 }
 
 id Kotlin_objc_retain(id ptr) {

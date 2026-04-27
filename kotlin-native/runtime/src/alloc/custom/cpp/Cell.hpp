@@ -26,10 +26,7 @@ public:
     // The next block.
     Cell* Next() noexcept;
 
-//#if(defined(KONAN_OHOS))
     void ReleasePages() noexcept;
-//#endif
-
 private:
     friend class NextFitPage;
 

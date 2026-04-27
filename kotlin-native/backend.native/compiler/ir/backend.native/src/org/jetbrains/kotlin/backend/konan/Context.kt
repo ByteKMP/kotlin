@@ -59,7 +59,7 @@ internal class Context(
         override val irBuiltIns: IrBuiltIns,
         val irModules: Map<String, IrModuleFragment>,
         val irLinker: KonanIrLinker,
-        val symbols: KonanSymbols,
+        symbols: KonanSymbols,
 ) : KonanBackendContext(config) {
 
     override val ir: KonanIr = KonanIr(this, symbols)

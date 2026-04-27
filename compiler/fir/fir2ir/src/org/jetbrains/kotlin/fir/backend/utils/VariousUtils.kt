@@ -5,9 +5,6 @@
 
 package org.jetbrains.kotlin.fir.backend.utils
 
-import org.jetbrains.kotlin.KtLightSourceElement
-import org.jetbrains.kotlin.KtPsiSourceElement
-import org.jetbrains.kotlin.KtSourceElement
 import org.jetbrains.kotlin.fir.FirElement
 import org.jetbrains.kotlin.fir.backend.*
 import org.jetbrains.kotlin.fir.declarations.*
@@ -21,7 +18,6 @@ import org.jetbrains.kotlin.fir.symbols.impl.FirTypeParameterSymbol
 import org.jetbrains.kotlin.fir.types.*
 import org.jetbrains.kotlin.fir.utils.exceptions.withFirEntry
 import org.jetbrains.kotlin.ir.declarations.IrDeclaration
-import org.jetbrains.kotlin.ir.declarations.IrFile
 import org.jetbrains.kotlin.ir.declarations.IrMetadataSourceOwner
 import org.jetbrains.kotlin.ir.declarations.path
 import org.jetbrains.kotlin.ir.expressions.IrExpression
@@ -31,8 +27,6 @@ import org.jetbrains.kotlin.ir.expressions.impl.IrTypeOperatorCallImpl
 import org.jetbrains.kotlin.ir.symbols.IrClassSymbol
 import org.jetbrains.kotlin.ir.types.*
 import org.jetbrains.kotlin.ir.types.impl.IrSimpleTypeImpl
-import org.jetbrains.kotlin.text
-import org.jetbrains.kotlin.utils.exceptions.errorWithAttachment
 import org.jetbrains.kotlin.utils.exceptions.rethrowExceptionWithDetails
 import kotlin.collections.set
 
@@ -130,11 +124,7 @@ internal inline fun <R> convertCatching(element: FirElement, conversionScope: Fi
     try {
         return block()
     } catch (e: Throwable) {
-        val source = element.source
-        val irfile = conversionScope?.containingFileIfAny()
-        val fileText = getFileLocationText(source, irfile).takeIf { it.isNotEmpty() }?.let { "\n==============================e: \n$it\n==============================" } ?: ""
-        val elementText = "e: position(${element.source?.startOffset}) text -> ${element.source.text}"
-        errorWithAttachment("Exception was thrown during transformation of ${element::class.java}\n$elementText$fileText", cause = e) {
+        rethrowExceptionWithDetails("Exception was thrown during transformation of ${element::class.java}", e) {
             withFirEntry("element", element)
             conversionScope?.containingFileIfAny()?.let { withEntry("file", it.path) }
         }
@@ -176,26 +166,3 @@ val IrClassSymbol.defaultTypeWithoutArguments: IrSimpleType
         arguments = emptyList(),
         annotations = emptyList()
     )
-
-fun getFileLocationText(source: KtSourceElement?, irfile: IrFile?): String {
-    return if (source == null) {
-        ""
-    } else if (irfile != null) {
-        val text = ":${irfile.fileEntry.getLineNumber(source.startOffset)}:${irfile.fileEntry.getColumnNumber(source.startOffset)}"
-        irfile.path + text
-    } else if (source is KtPsiSourceElement) {
-        val file = source.psi?.containingFile
-        val doc = file?.viewProvider?.document
-
-        val text = doc?.let {
-            val line = doc.getLineNumber(source.startOffset)
-            val col = source.startOffset - doc.getLineEndOffset(line)
-            ":${line + 1}:${col + 1}"
-        }
-        file?.virtualFile?.canonicalPath + text
-    } else if (source is KtLightSourceElement) {
-        source.treeStructure.root.toString()
-    } else {
-        ""
-    }
-}

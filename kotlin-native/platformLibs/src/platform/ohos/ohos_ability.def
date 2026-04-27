@@ -1,9 +1,0 @@
-depends = posix
-package = platform.ohos.ability
-headers = accesstoken/ability_access_control.h \
-          AbilityKit/ability_runtime/ability_runtime_common.h \
-          AbilityKit/ability_runtime/application_context.h \
-          AbilityKit/ability_runtime/context_constant.h \
-          AbilityKit/native_child_process.h
-compilerOpts = -D_ANSI_SOURCE -D_POSIX_C_SOURCE=200809 -D_BSD_SOURCE -D_XOPEN_SOURCE=700
-linkerOpts = -lability_runtime -lchild_process

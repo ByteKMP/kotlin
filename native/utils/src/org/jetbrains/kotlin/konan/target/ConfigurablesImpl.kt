@@ -28,12 +28,6 @@ class GccConfigurablesImpl(target: KonanTarget, properties: Properties, dependen
 class AndroidConfigurablesImpl(target: KonanTarget, properties: Properties, dependenciesRoot: String?, progressCallback: ProgressCallback) : AndroidConfigurables,
     KonanPropertiesLoader(target, properties, dependenciesRoot, progressCallback = progressCallback)
 
-class OhOsConfigurablesImpl(target: KonanTarget, properties: Properties, dependenciesRoot: String?, progressCallback: ProgressCallback) : OhOsConfigurables,
-    KonanPropertiesLoader(target, properties, dependenciesRoot, progressCallback = progressCallback), ConfigurablesWithEmulator {
-//    override val dependencies: List<String>
-//        get() = super.dependencies + listOfNotNull(emulatorDependency)
-}
-
 fun loadConfigurables(
     target: KonanTarget,
     properties: Properties,
@@ -48,7 +42,7 @@ fun loadConfigurables(
 
     Family.ANDROID -> AndroidConfigurablesImpl(target, properties, dependenciesRoot, progressCallback)
 
-    Family.MINGW -> MingwConfigurablesImpl(target, properties, dependenciesRoot, progressCallback)
+    Family.OHOS -> OhosConfigurablesImpl(target, properties, dependenciesRoot, progressCallback)
 
-    Family.OHOS -> OhOsConfigurablesImpl(target, properties, dependenciesRoot, progressCallback)
+    Family.MINGW -> MingwConfigurablesImpl(target, properties, dependenciesRoot, progressCallback)
 }

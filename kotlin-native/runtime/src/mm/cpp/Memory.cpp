@@ -4,6 +4,7 @@
  */
 
 #include "Memory.h"
+#include "Common.h"
 #include "MemoryPrivate.hpp"
 
 #include "Allocator.hpp"
@@ -25,12 +26,16 @@
 #include "ThreadData.hpp"
 #include "ThreadRegistry.hpp"
 #include "ThreadState.hpp"
-#include "Utils.hpp"
-#include "MemoryDump.hpp"
-#include "Logging.hpp"
-#include <cstring>
-#include <map>
-#include "WeakRef.hpp"
+
+#include "MemoryManagerSwitch.hpp"
+#include "CRTFastpathUtils.hpp"
+#include "common_interfaces/base_runtime.h"
+#include "common_interfaces/thread/mutator_base.h"
+
+#include "StackTrace.hpp"
+#include "crt/cpp/CRTRuntime.hpp"
+
+#define ENABLE_STACKMAP 1
 
 using namespace kotlin;
 
@@ -117,12 +122,24 @@ extern "C" void DeinitMemory(MemoryState* state, bool destroyRuntime) {
     // the thread registery and waits for threads to suspend or go to the native state.
     AssertThreadState(state, ThreadState::kNative);
     auto* node = mm::FromMemoryState(state);
-    if (destroyRuntime) {
-        ThreadStateGuard guard(state, ThreadState::kRunnable);
-        mm::GlobalData::Instance().gcScheduler().scheduleAndWaitFinalized();
-        // TODO: Why not just destruct `GC` object and its thread data counterpart entirely?
-        mm::GlobalData::Instance().gc().StopFinalizerThreadIfRunning();
-    }
+    checkUseCRT<CheckMode::Slow>([&] {
+        // First take lock of MutatorManager for gc, avoid dead lock while gc iterate ThreadRegistry
+        // Kotlin::ThreadData is 1-1 corresponding to CRT ThreadHolder
+        node->Get()->ClearThreadHolder();
+        if (destroyRuntime) {
+            // CRT will properly stop its own GC and Finalizer threads upon destruction.
+            // No other running threads are expected to exist by this point,
+            // so we pass `nullptr` instead of the `state` to avoid stopping the world before destruction.
+            DestroyCRTRuntime(nullptr);
+        }
+    }, [&] {
+        if (destroyRuntime) {
+            ThreadStateGuard guard(state, ThreadState::kRunnable);
+            mm::GlobalData::Instance().gcScheduler().scheduleAndWaitFinalized();
+            // TODO: Why not just destruct `GC` object and its thread data counterpart entirely?
+            mm::GlobalData::Instance().gc().StopFinalizerThreadIfRunning();
+        }
+    });
     if (!konan::isOnThreadExitNotSetOrAlreadyStarted()) {
         // we can clear reference in advance, as Unregister function can't use it anyway
         mm::ThreadRegistry::ClearCurrentThreadData();
@@ -151,31 +168,69 @@ extern "C" ALWAYS_INLINE OBJ_GETTER(AllocArrayInstance, const TypeInfo* typeInfo
     RETURN_RESULT_OF(mm::AllocateArray, threadData, typeInfo, static_cast<uint32_t>(elements));
 }
 
-extern "C" ALWAYS_INLINE OBJ_GETTER(AllocStringInstance, int32_t elements) {
-    ArrayHeader* result = AllocArrayInstance(theStringTypeInfo, (int32_t)elements + 1, OBJ_RESULT)->array();
-    KChar* c = CharArrayAddressOfElementAt(result, elements);
-    *c = (KChar)(0);
-    result->count_ -= 1;
-    RETURN_OBJ(result->obj());
+extern "C" ALWAYS_INLINE RUNTIME_NOTHROW OBJ_GETTER(AllocInstanceForCI, const TypeInfo* typeInfo) {
+    AllocInstanceFrameGuard guard;
+    RETURN_RESULT_OF(AllocInstance, typeInfo);
+}
+
+extern "C" NO_INLINE OBJ_GETTER(AllocArrayInstanceForCI, const TypeInfo* typeInfo, int32_t elements) {
+    AllocInstanceFrameGuard guard;
+    RETURN_RESULT_OF(AllocArrayInstance, typeInfo, elements);
 }
 
 extern "C" RUNTIME_NOTHROW void InitAndRegisterGlobal(ObjHeader** location, const ObjHeader* initialValue) {
     auto* threadData = mm::ThreadRegistry::Instance().CurrentThreadData();
     AssertThreadState(threadData, ThreadState::kRunnable);
     mm::GlobalsRegistry::Instance().RegisterStorageForGlobal(threadData, location);
-    // Null `initialValue` means that the appropriate value was already set by static initialization.
-    if (initialValue != nullptr) {
-        UpdateHeapRef(location, const_cast<ObjHeader*>(initialValue));
+}
+
+template<bool IsVolatile=false>
+NO_INLINE RUNTIME_NOTHROW ObjHeader *ReadHeapRefSlow(ObjHeader** location, ObjHeader* thisPtr) {
+    if constexpr (IsVolatile) {
+        return mm::RefAccessor<false>(location, thisPtr).loadAtomic(std::memory_order_seq_cst);
+    } else {
+        return mm::RefAccessor<false>(location, thisPtr).load();
     }
 }
 
 extern "C" const MemoryModel CurrentMemoryModel = MemoryModel::kExperimental;
 
-extern "C" ALWAYS_INLINE RUNTIME_NOTHROW void ZeroHeapRef(ObjHeader** location) {
+extern "C" ALWAYS_INLINE RUNTIME_NOTHROW ObjHeader* ReadHeapRef(ObjHeader** location, ObjHeader* thisPtr) {
+    return checkUseCRT<CheckMode::Fast>([&] {
+        // TODO: combine with the fastpath barrier check after PR!22 is merged
+#ifdef ENABLE_GC_FASTPATH
+        CHECK_READ_BARRIER_SLOW_PATH(rb_slow_path)
+        return *location;
+#endif // ENABLE_GC_FASTPATH
+    rb_slow_path:
+        return ReadHeapRefSlow(location, thisPtr);
+    }, [&] {
+        // always inline
+        return mm::RefAccessor<false>(location, thisPtr).load();
+    });
+}
+
+extern "C" ALWAYS_INLINE RUNTIME_NOTHROW ObjHeader* ReadVolatileHeapRef(ObjHeader** location, ObjHeader* thisPtr) {
+    return checkUseCRT<CheckMode::Fast>([&] {
+        // TODO: combine with the fastpath barrier check after PR!22 is merged
+#ifdef ENABLE_GC_FASTPATH
+        CHECK_READ_BARRIER_SLOW_PATH(rvrb_slow_path)
+        return std_support::atomic_ref(*location).load(std::memory_order_seq_cst);
+#endif // ENABLE_GC_FASTPATH
+    rvrb_slow_path:
+        return ReadHeapRefSlow<true>(location, thisPtr);
+    }, [&] {
+        // always inline
+        return mm::RefAccessor<false>(location, thisPtr).loadAtomic(std::memory_order_seq_cst);
+    });
+}
+
+extern "C" ALWAYS_INLINE RUNTIME_NOTHROW void ZeroHeapRef(ObjHeader** location, ObjHeader *thisPtr) {
     mm::RefAccessor<false>{location} = nullptr;
 }
 
-extern "C" RUNTIME_NOTHROW void ZeroArrayRefs(ArrayHeader* array) {
+extern "C" RUNTIME_NOTHROW void ZeroArrayRefs(ObjHeader* array_) {
+    auto array = array_->array();
     for (uint32_t index = 0; index < array->count_; ++index) {
         ObjHeader** location = ArrayAddressOfElementAt(array, index);
         mm::RefFieldAccessor{location} = nullptr;
@@ -186,215 +241,30 @@ extern "C" ALWAYS_INLINE RUNTIME_NOTHROW void ZeroStackRef(ObjHeader** location)
     mm::StackRefAccessor{location} = nullptr;
 }
 
-extern "C" NO_INLINE RUNTIME_NOTHROW ObjHeader* ReadRef(ObjHeader** p) {
-    copyObjIncludePtr(p);
-    return  mm::RefAccessor<true>{p}.loadAtomic(std::memory_order_seq_cst);
-}
-
-extern "C" NO_INLINE RUNTIME_NOTHROW void copyObjIncludePtr(ObjHeader** p, int type) {
-    if (p == nullptr) {
-        return;
-    }
-
-    ObjHeader* object = mm::RefAccessor<true>{p}.loadAtomic(std::memory_order_seq_cst);
-    copyObj(object, p, type);
-}
-
-extern "C" NO_INLINE RUNTIME_NOTHROW uint64_t computeArraySize(const TypeInfo* typeInfo, uint32_t count) {
-     uint64_t elementSize = static_cast<uint64_t>(-typeInfo->instanceSize_);
-     // This is true for now. May change with arrays of value types. Or with
-     // support of overaligned types.
-     size_t elementAlignment = elementSize;
-     // -(int32_t min) * uint32_t max cannot overflow uint64_t. And are capped
-     // at about half of uint64_t max.
-     auto elementsSize = elementSize * count;
-     return AlignUp<uint64_t>(AlignUp(sizeof(ArrayHeader), elementAlignment) + elementsSize, kotlin::kObjectAlignment);
-}
-
-extern "C" NO_INLINE RUNTIME_NOTHROW uint64_t computeObjectSize(const TypeInfo* typeInfo) {
-    return AlignUp<uint64_t>(typeInfo->instanceSize_, kotlin::kObjectAlignment);
-}
-
-static std::atomic<uint32_t> hashCodeSeed(987654321U + std::time(nullptr));
-extern "C" NO_INLINE RUNTIME_NOTHROW uint32_t generateIdentityHashCode() {
-    uint32_t expected_value, new_value;
-    do {
-        expected_value = hashCodeSeed.load(std::memory_order_relaxed);
-        new_value = expected_value * 1103515245 + 12345;
-    } while (!hashCodeSeed.compare_exchange_strong(expected_value, new_value));
-    return expected_value;
-}
-
-extern "C" NO_INLINE RUNTIME_NOTHROW uint32_t getHashCode(ObjHeader* obj) {
-    if (!obj->heap()) {
-        //stack变量不会copy, 用地址即可，避免ExtraObjectData::Install检查objHeader低两位地址，触发panic
-        return reinterpret_cast<uintptr_t>(obj);;
-    }
-    auto* extraObject = &mm::ExtraObjectData::GetOrInstall(obj);
-    uint32_t hashcode = extraObject->getHashCode();
-    if (hashcode == 0) {
-        hashcode = generateIdentityHashCode();
-        extraObject->setHashCode(hashcode);
-    }
-    return hashcode;
-}
-
-extern "C" NO_INLINE RUNTIME_NOTHROW void updateWeakRef(ObjHeader* object) {
-    auto* extraObject = mm::ExtraObjectData::Get(object);
-    if (extraObject == nullptr) {
-        return;
-    }
-
-    ObjHeader* weakReference = extraObject->GetRegularWeakReferenceImpl();
-    if (weakReference != nullptr) {
-        //TODO 更新reffered新对象，RegularWeakReferenceImpl直接使用编译失败，按照地址偏移访问
-        uint8_t* referred = (uint8_t*)weakReference + 16;
-        *(reinterpret_cast<ObjHeader**>(referred)) = object;
-        //更新weakRef Node
-        mm::WeakRef* weakRef = reinterpret_cast<mm::WeakRef*>((uint8_t*)weakReference + 8);
-        if (weakRef != nullptr) {
-            weakRef->setRef(object);
-        }
-    }
-}
-
-extern "C" NO_INLINE RUNTIME_NOTHROW void setWeakRefGcRoot(ObjHeader* object) {
-    auto* extraObject = mm::ExtraObjectData::Get(object);
-    if (extraObject != nullptr) {
-        ObjHeader* weakReference = extraObject->GetRegularWeakReferenceImpl();
-        if (weakReference != nullptr && !gc::isMarked(weakReference) && !gc::isGcRoot(weakReference)) {
-            gc::trySetGcRoot(weakReference);
-        }
-    }
-}
-
-extern "C" NO_INLINE RUNTIME_NOTHROW void copyObj(ObjHeader* object, ObjHeader** newObjAddr, int type) {
-    //兼容pmcs，防止threaddata == null崩溃
-    if (!mm::ThreadRegistry::IsCurrentThreadRegistered()) {
-        return;
-    }
-
-    auto *threadData = mm::ThreadRegistry::Instance().CurrentThreadData();
-    if (isNullOrMarker(object) || threadData == nullptr || !threadData->gc().isMarking() || !object->heap() || gc::isMarked(object)) {
-        return;
-    }
-
-    const TypeInfo* typeInfo = object->type_info();
-    auto* extraObject = mm::ExtraObjectData::Get(object);
-    //1.gc root直接跳过
-    //2.判断是否在stack，stack变量直接跳过不执行copy
-    //3.判断array中的每个元素在stack，array直接跳过不copy
-    if (type >= gc::kGcRootType ||
-        mm::GlobalData::Instance().getStackObjectRegistry().containsObj(object) ||
-        (typeInfo->IsArray() && mm::GlobalData::Instance().getStackObjectRegistry().containsArray(object))) {
-        if (!gc::isGcRoot(object)) {
-            gc::trySetGcRoot(object);
-        }
-        //skip weakref copy
-        setWeakRefGcRoot(object);
-        return;
-    }
-
-    if (gc::isCopied(object)) {
-        UpdateStackRef(newObjAddr, gc::copyObj(object));
-        return;
-    }
-
-    //cas多线程状态设置开始状态
-    if (!gc::isCopying(object))  {
-        gc::trySetCopyObj(object, reinterpret_cast<ObjHeader*>(gc::kObjectCopy));
-    } else {
-        //否则等待copy完成
-        while (gc::isCopying(object)) {};
-        if (gc::isCopied(object)) {
-            UpdateStackRef(newObjAddr, gc::copyObj(object));
-        }
-        return;
-    }
-
-    ObjHeader* newObj = nullptr;
-    uint64_t size = 0;
-    if (typeInfo->IsArray()) {
-        ArrayHeader* array = reinterpret_cast<ArrayHeader*>(object);
-        //为了兼容鸿蒙判断string末尾0问题，后续需要删掉theStringTypeInfo == object->type_info()代码块
-        uint32_t count = array->count_;
-        if (theStringTypeInfo == object->type_info()) {
-            count++;
-        }
-        auto* newArray = threadData->allocator().allocateArray(typeInfo, static_cast<uint32_t>(count));
-        if (theStringTypeInfo == object->type_info()) {
-            newArray->count_--;
-        }
-        newObj = newArray->obj();
-        // Prevents unsafe class publication (see KT-58995).
-        // Also important in case of the concurrent GC mark phase.
-        std::atomic_thread_fence(std::memory_order_release);
-
-        int8_t* body = reinterpret_cast<int8_t*>(object);
-        int8_t* newBody = reinterpret_cast<int8_t*>(newObj);
-        size = computeArraySize(typeInfo, array->count_);
-        std::memcpy(newBody, body, size);
-    } else {
-        newObj = threadData->allocator().allocateObject(typeInfo);
-        // Prevents unsafe class publication (see KT-58995).
-        // Also important in case of the concurrent GC mark phase.
-        std::atomic_thread_fence(std::memory_order_release);
-        size = computeObjectSize(typeInfo);
-        std::memcpy(reinterpret_cast<int8_t *>(newObj) + sizeof(ObjHeader), reinterpret_cast<int8_t *>(object) + sizeof(ObjHeader),
-                     size - sizeof(ObjHeader));
-    }
-    mm::GlobalData::Instance().getSmartGC().addConservativeCompactSize(size);
-
-    //改成新对象引用新的extraData
-    if (extraObject != nullptr) {
-        auto* newExtraObject = &mm::ExtraObjectData::GetOrInstall(newObj);
-        newExtraObject->setFlags(extraObject->getFlags());
-        newExtraObject->setHashCode(extraObject->getHashCode());
-        //weakRef和自己一样也不copy
-        ObjHeader* weakReference = extraObject->GetRegularWeakReferenceImpl();
-        if (weakReference != nullptr && weakReference != object) {
-            newExtraObject->GetOrSetRegularWeakReferenceImpl(newObj, weakReference);
-            //skip weakRef copy
-            setWeakRefGcRoot(newObj);
-            updateWeakRef(newObj);
-        }
-
-        //for ios
-#ifdef KONAN_OBJC_INTEROP
-        if (extraObject->HasAssociatedObject()) {
-           newExtraObject->setAssociatedObject(extraObject->getAssociatedObject());
-        }
-#endif
-    }
-
-    gc::trySetCopyObj(object, newObj);
-    UpdateStackRef(newObjAddr, newObj);
-}
-
 extern "C" ALWAYS_INLINE RUNTIME_NOTHROW void UpdateStackRef(ObjHeader** location, const ObjHeader* object) {
     mm::StackRefAccessor{location} = const_cast<ObjHeader*>(object);
 }
 
-extern "C" ALWAYS_INLINE RUNTIME_NOTHROW void UpdateHeapRef(ObjHeader** location, const ObjHeader* object) {
-    mm::RefAccessor<false>{location} = const_cast<ObjHeader*>(object);
+extern "C" ALWAYS_INLINE RUNTIME_NOTHROW void UpdateHeapRef(ObjHeader** location, const ObjHeader* object, ObjHeader* thisPtr) {
+    mm::RefAccessor<false>(location, thisPtr) = const_cast<ObjHeader*>(object);
 }
 
-extern "C" ALWAYS_INLINE RUNTIME_NOTHROW void UpdateVolatileHeapRef(ObjHeader** location, const ObjHeader* object) {
-    mm::RefAccessor<false>{location}.storeAtomic(const_cast<ObjHeader*>(object), std::memory_order_seq_cst);
+extern "C" ALWAYS_INLINE RUNTIME_NOTHROW void UpdateVolatileHeapRef(ObjHeader** location, const ObjHeader* object, ObjHeader* thisPtr) {
+    mm::RefAccessor<false>(location, thisPtr).storeAtomic(const_cast<ObjHeader*>(object), std::memory_order_seq_cst);
 }
 
-extern "C" ALWAYS_INLINE RUNTIME_NOTHROW OBJ_GETTER(CompareAndSwapVolatileHeapRef, ObjHeader** location, ObjHeader* expectedValue, ObjHeader* newValue) {
+extern "C" ALWAYS_INLINE RUNTIME_NOTHROW OBJ_GETTER(CompareAndSwapVolatileHeapRef, ObjHeader** location, ObjHeader* expectedValue, ObjHeader* newValue, ObjHeader* thisPtr) {
     ObjHeader* actual = expectedValue;
-    mm::RefAccessor<false>{location}.compareAndExchange(actual, newValue, std::memory_order_seq_cst);
+    mm::RefAccessor<false>(location, thisPtr).compareAndExchange(actual, newValue, std::memory_order_seq_cst);
     RETURN_OBJ(actual);
 }
 
-extern "C" ALWAYS_INLINE RUNTIME_NOTHROW bool CompareAndSetVolatileHeapRef(ObjHeader** location, ObjHeader* expectedValue, ObjHeader* newValue) {
-    return mm::RefAccessor<false>{location}.compareAndExchange(expectedValue, newValue, std::memory_order_seq_cst);
+extern "C" ALWAYS_INLINE RUNTIME_NOTHROW bool CompareAndSetVolatileHeapRef(ObjHeader** location, ObjHeader* expectedValue, ObjHeader* newValue, ObjHeader* thisPtr) {
+    return mm::RefAccessor<false>(location, thisPtr).compareAndExchange(expectedValue, newValue, std::memory_order_seq_cst);
 }
 
-extern "C" ALWAYS_INLINE RUNTIME_NOTHROW OBJ_GETTER(GetAndSetVolatileHeapRef, ObjHeader** location, ObjHeader* newValue) {
-    RETURN_OBJ(mm::RefAccessor<false>{location}.exchange(newValue, std::memory_order_seq_cst));
+extern "C" ALWAYS_INLINE RUNTIME_NOTHROW OBJ_GETTER(GetAndSetVolatileHeapRef, ObjHeader** location, ObjHeader* newValue, ObjHeader* thisPtr) {
+    RETURN_OBJ(mm::RefAccessor<false>(location, thisPtr).exchange(newValue, std::memory_order_seq_cst));
 }
 
 extern "C" ALWAYS_INLINE RUNTIME_NOTHROW void UpdateHeapRefsInsideOneArray(const ArrayHeader* array, int fromIndex,
@@ -403,6 +273,7 @@ extern "C" ALWAYS_INLINE RUNTIME_NOTHROW void UpdateHeapRefsInsideOneArray(const
 }
 
 extern "C" ALWAYS_INLINE RUNTIME_NOTHROW void UpdateReturnRef(ObjHeader** returnSlot, const ObjHeader* object) {
+    // if (returnSlot == nullptr) return;
     UpdateStackRef(returnSlot, object);
 }
 
@@ -483,37 +354,18 @@ extern "C" RUNTIME_NOTHROW void GC_CollectorCallback(void* worker) {
 }
 
 extern "C" void Kotlin_native_internal_GC_collect(ObjHeader*) {
-    mm::GlobalData::Instance().gcScheduler().scheduleAndWaitFinalized();
-}
-
-extern "C" void Kotlin_native_internal_GC_conservativeCompactCollect(ObjHeader*) {
-    mm::GlobalData::Instance().gc().setConservativeCompact(kotlin::gc::GC::COMPACT_ON);
-    mm::GlobalData::Instance().gcScheduler().scheduleAndWaitFinalized();
+    checkUseCRT<CheckMode::Slow>([] {
+        common::BaseRuntime::RequestGC(common::GCReason::GC_REASON_USER , false, common::GCType::GC_TYPE_FULL);
+        common::UpdateThreadLocalDataReg();
+    }, [] {
+        auto* threadData = mm::ThreadRegistry::Instance().CurrentThreadData();
+        AssertThreadState(threadData, ThreadState::kRunnable);
+        mm::GlobalData::Instance().gcScheduler().scheduleAndWaitFinalized();
+    });
 }
 
 extern "C" void Kotlin_native_internal_GC_schedule(ObjHeader*) {
     mm::GlobalData::Instance().gcScheduler().schedule();
-}
-
-extern "C" void Kotlin_native_internal_GC_conservativeCompactSchedule(ObjHeader*) {
-    mm::GlobalData::Instance().gc().setConservativeCompact(kotlin::gc::GC::COMPACT_ON);
-    mm::GlobalData::Instance().gcScheduler().schedule();
-}
-
-extern "C" void Kotlin_native_internal_GC_onAppStateChange(ObjHeader*, size_t state) {
-    mm::GlobalData::Instance().getSmartGC().onAppStateChange(state);
-}
-
-extern "C" RUNTIME_NOTHROW bool Kotlin_native_runtime_Debugging_dumpMemory(ObjHeader*, int fd) {
-    auto* threadData = mm::ThreadRegistry::Instance().CurrentThreadData();
-    threadData->suspensionData().requestThreadsSuspension("Memory dump");
-    CallsCheckerIgnoreGuard guard;
-    // We're in the runnable state, but everything else (including the GC thread) will be suspended.
-    // It's fine to wait for that suspension and execute long-running operations (I/O) here.
-    mm::WaitForThreadsSuspension();
-    bool success = mm::DumpMemory(fd);
-    mm::ResumeThreads();
-    return success;
 }
 
 extern "C" void Kotlin_native_internal_GC_collectCyclic(ObjHeader*) {
@@ -579,30 +431,6 @@ extern "C" void Kotlin_native_internal_GC_setTuneThreshold(ObjHeader*, KBoolean 
 
 extern "C" KBoolean Kotlin_native_internal_GC_getTuneThreshold(ObjHeader*) {
     return mm::GlobalData::Instance().gcScheduler().config().autoTune.load();
-}
-
-extern "C" void Kotlin_native_internal_GC_setSmartGC(ObjHeader*, KBoolean value) {
-    mm::GlobalData::Instance().gcScheduler().config().smartGC = value;
-}
-
-extern "C" KBoolean Kotlin_native_internal_GC_getSmartGC(ObjHeader*) {
-    return mm::GlobalData::Instance().gcScheduler().config().smartGC.load();
-}
-
-extern "C" void Kotlin_native_internal_GC_setCompactSize(ObjHeader*, size_t size) {
-    mm::GlobalData::Instance().gcScheduler().config().compactSize = size;
-}
-
-extern "C" size_t Kotlin_native_internal_GC_getCompactSize(ObjHeader*) {
-    return mm::GlobalData::Instance().gcScheduler().config().compactSize.load();
-}
-
-extern "C" float Kotlin_native_internal_GC_getCompactRatio(ObjHeader*) {
-    return mm::GlobalData::Instance().gcScheduler().config().compactRatio.load();
-}
-
-extern "C" void Kotlin_native_internal_GC_setCompactRatio(ObjHeader*, float ratio) {
-    mm::GlobalData::Instance().gcScheduler().config().compactRatio = ratio;
 }
 
 extern "C" KLong Kotlin_native_internal_GC_getRegularGCIntervalMicroseconds(ObjHeader*) {
@@ -740,7 +568,12 @@ extern "C" void Kotlin_Any_share(ObjHeader* thiz) {
 }
 
 extern "C" RUNTIME_NOTHROW void PerformFullGC(MemoryState* memory) {
-    mm::GlobalData::Instance().gcScheduler().scheduleAndWaitFinalized();
+    checkUseCRT<CheckMode::Slow>([&] {
+        common::BaseRuntime::RequestGC(common::GCReason::GC_REASON_USER , false, common::GCType::GC_TYPE_FULL);
+        common::UpdateThreadLocalDataReg(memory->GetThreadData()->GetThreadHolder());
+    }, [] {
+        mm::GlobalData::Instance().gcScheduler().scheduleAndWaitFinalized();
+    });
 }
 
 extern "C" RUNTIME_NOTHROW bool ClearSubgraphReferences(ObjHeader* root, bool checked) {
@@ -816,14 +649,14 @@ extern "C" void CheckGlobalsAccessible() {
 
 // it would be inlined manually in RemoveRedundantSafepointsPass
 extern "C" RUNTIME_NOTHROW NO_INLINE void Kotlin_mm_safePointFunctionPrologue() {
-    mm::safePoint();
+    mm::safePoint(true);
 }
 
 extern "C" RUNTIME_NOTHROW CODEGEN_INLINE_POLICY void Kotlin_mm_safePointWhileLoopBody() {
-    mm::safePoint();
+    mm::safePoint(true);
 }
 
-extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void Kotlin_mm_switchThreadStateNative() {
+extern "C" NO_INLINE RUNTIME_NOTHROW void Kotlin_mm_switchThreadStateNative() {
     SwitchThreadState(mm::ThreadRegistry::Instance().CurrentThreadData(), ThreadState::kNative);
 }
 
@@ -831,12 +664,150 @@ extern "C" NO_INLINE RUNTIME_NOTHROW void Kotlin_mm_switchThreadStateNative_debu
     SwitchThreadState(mm::ThreadRegistry::Instance().CurrentThreadData(), ThreadState::kNative);
 }
 
-extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void Kotlin_mm_switchThreadStateRunnable() {
+extern "C" NO_INLINE RUNTIME_NOTHROW void Kotlin_mm_switchThreadStateRunnable() {
     SwitchThreadState(mm::ThreadRegistry::Instance().CurrentThreadData(), ThreadState::kRunnable);
 }
 
 extern "C" NO_INLINE RUNTIME_NOTHROW void Kotlin_mm_switchThreadStateRunnable_debug() {
     SwitchThreadState(mm::ThreadRegistry::Instance().CurrentThreadData(), ThreadState::kRunnable);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void SaveStackFrameR2KExportForCppRuntime() noexcept {
+    SaveThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kRuntimeToKotlin);
+}
+
+extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void RestoreStackFrameR2KExportForCppRuntime() noexcept {
+    RestoreThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kRuntimeToKotlin);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void SaveStackFrameK2RK2X() noexcept {
+    SaveThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kK2X);
+}
+
+extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void RestoreStackFrameK2RK2X() noexcept {
+    RestoreThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kK2X);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void SaveStackFrameR2KGlobalInitAdapter() noexcept {
+    SaveThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kGlobalInitAdapter);
+}
+
+extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void RestoreStackFrameR2KGlobalInitAdapter() noexcept {
+    RestoreThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kGlobalInitAdapter);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void SaveStackFrameK2NNativeState() noexcept {
+    SaveThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kNativeState);
+}
+
+extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void RestoreStackFrameK2NNativeState() noexcept {
+    RestoreThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kNativeState);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void SaveStackFrameK2RWeakRef() noexcept {
+    SaveThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kWeakRef);
+}
+
+extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void RestoreStackFrameK2RWeakRef() noexcept {
+    RestoreThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kWeakRef);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void SaveStackFrameK2RSafePoint() noexcept {
+    SaveThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kSafePoint);
+}
+
+extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void RestoreStackFrameK2RSafePoint() noexcept {
+    RestoreThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kSafePoint);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void SaveStackFrameR2KInitGlobals() noexcept {
+    SaveThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kInitGlobals);
+}
+
+extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void RestoreStackFrameR2KInitGlobals() noexcept {
+    RestoreThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kInitGlobals);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void SaveStackFrameR2KWorkerJob() noexcept {
+    SaveThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kWorkerJob);
+}
+
+extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void RestoreStackFrameR2KWorkerJob() noexcept {
+    RestoreThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kWorkerJob);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void SaveStackFrameN2KBoxing() noexcept {
+    SaveThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kBoxing);
+}
+
+extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void RestoreStackFrameN2KBoxing() noexcept {
+    RestoreThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kBoxing);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void SaveStackFrameN2KDisposeStableRef() noexcept {
+    SaveThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kDisposeStableRef);
+}
+
+extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void RestoreStackFrameN2KDisposeStableRef() noexcept {
+    RestoreThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kDisposeStableRef);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void SaveStackFrameN2KIsInstance() noexcept {
+    SaveThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kIsInstance);
+}
+
+extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void RestoreStackFrameN2KIsInstance() noexcept {
+    RestoreThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kIsInstance);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void SaveStackFrameN2KUnboxing() noexcept {
+    SaveThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kUnboxing);
+}
+
+extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void RestoreStackFrameN2KUnboxing() noexcept {
+    RestoreThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kUnboxing);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void SaveStackFrameN2KClassInstance() noexcept {
+    SaveThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kClassInstance);
+}
+
+extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void RestoreStackFrameN2KClassInstance() noexcept {
+    RestoreThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kClassInstance);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void SaveStackFrameN2KEnumEntry() noexcept {
+    SaveThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kEnumEntry);
+}
+
+extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void RestoreStackFrameN2KEnumEntry() noexcept {
+    RestoreThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kEnumEntry);
+}
+
+extern "C" NO_INLINE RUNTIME_NOTHROW void SaveStackFrameN2KCExport() noexcept {
+    SaveThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kCExport);
+}
+
+extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void RestoreStackFrameN2KCExport() noexcept {
+    RestoreThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kCExport);
+}
+
+extern "C" CODEGEN_INLINE_POLICY RUNTIME_NOTHROW void RestoreStackFrameN2KCExportCatch() noexcept {
+    RestoreThreadLastKotlinFrame(mm::ThreadRegistry::Instance().CurrentThreadData(), FrameKind::kCExport);
+}
+
+static thread_local std::stack<common::CallToFFixedX28> globalX28Guard;
+ALWAYS_INLINE extern "C" RUNTIME_NOTHROW void SaveX28() noexcept {
+    globalX28Guard.emplace();
+}
+
+ALWAYS_INLINE extern "C" RUNTIME_NOTHROW void RestoreX28() noexcept {
+    if (globalX28Guard.empty()) {
+        RuntimeLogInfo({kTagGC}, "unmatched x28 restore");
+        RuntimeAssert(false, "try to restore x28 with non-saved value");
+        return;
+    }
+    globalX28Guard.pop();
 }
 
 MemoryState* kotlin::mm::GetMemoryState() noexcept {
@@ -896,7 +867,10 @@ RUNTIME_NOTHROW extern "C" OBJ_GETTER(Konan_WeakReferenceCounterLegacyMM_get, Ob
 }
 
 RUNTIME_NOTHROW extern "C" OBJ_GETTER(Konan_RegularWeakReferenceImpl_get, ObjHeader* weakRef) {
-    RETURN_RESULT_OF(mm::derefRegularWeakReferenceImpl, weakRef);
+    // SaveStackFrameK2RWeakRef();
+    ObjHeader* __result = mm::derefRegularWeakReferenceImpl(weakRef, OBJ_RESULT);
+    // RestoreStackFrameK2RWeakRef();
+    return __result;
 }
 
 RUNTIME_NOTHROW extern "C" void DisposeRegularWeakReferenceImpl(ObjHeader* weakRef) {
@@ -914,3 +888,20 @@ void kotlin::initObjectPool() noexcept {
 void kotlin::compactObjectPoolInCurrentThread() noexcept {
     alloc::compactObjectPoolInCurrentThread();
 }
+
+RUNTIME_NOTHROW extern "C" void Kotlin_Pinned_GCPin(KRef thiz, KRef obj) {
+    checkUseCRT<CheckMode::Slow>([&] { // TODO: Slow is fine here, right?
+        if (common::IsHeapAddress(obj)) {
+            common::BaseObjectPinned(reinterpret_cast<common::BaseObject*>(obj));
+        }
+    });
+}
+
+RUNTIME_NOTHROW extern "C" void Kotlin_Pinned_GCUnpin(KRef thiz, KRef obj) {
+    checkUseCRT<CheckMode::Slow>([&] { // TODO: Slow is fine here, right?
+        if (common::IsHeapAddress(obj)) {
+            common::BaseObjectUnPinned(reinterpret_cast<common::BaseObject*>(obj));
+        }
+    });
+}
+

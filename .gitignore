@@ -1,6 +1,6 @@
 .DS_Store
+.vscode
 .idea/shelf
-.idea/*
 /confluence/target
 /dependencies/repo
 /android.tests.dependencies
@@ -48,7 +48,6 @@ build/
 .idea/libraries-with-intellij-classes.xml
 .idea/misc.xml
 .idea/protoeditor.xml
-.idea/CodeverseWorkspaceAppSettings.xml
 node_modules/
 .rpt2_cache/
 libraries/tools/kotlin-test-js-runner/lib/

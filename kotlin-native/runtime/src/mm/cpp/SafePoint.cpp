@@ -4,8 +4,11 @@
  */
 
 #include "SafePoint.hpp"
+// #include "SafepointUtil.hpp"
 
 #include <atomic>
+
+#define _DARWIN_C_SOURCE
 #include <pthread.h>
 
 #include "GCScheduler.hpp"
@@ -13,6 +16,15 @@
 #include "Logging.hpp"
 #include "ThreadData.hpp"
 #include "ThreadState.hpp"
+
+#include "macros.h"
+#include "CRTFastpathUtils.hpp"
+#include "crt/cpp/HeapInterface.hpp"
+#include "crt/cpp/KNRootVisitor.hpp"
+#include "MemoryManagerSwitch.hpp"
+
+#include "StackTrace.hpp"
+#include <iostream>
 
 // TODO: Remove after the bootstrap that brings changes in ClangArgs.kt
 #ifndef KONAN_SUPPORTS_SIGNPOSTS
@@ -23,6 +35,16 @@
 #include <os/log.h>
 #include <os/signpost.h>
 #endif
+
+namespace kotlin {
+
+static ALWAYS_INLINE void SafePointSlowPath(void* mutatorPtr) {
+    assertUseCRT();
+    common::MutatorBase* mutator = reinterpret_cast<common::MutatorBase*>(mutatorPtr);
+    mutator->DoLeaveSaferegion();
+    common::UpdateThreadLocalDataReg(mutator);
+};
+} // namespace kotlin
 
 using namespace kotlin;
 
@@ -38,13 +60,12 @@ std::atomic<void (*)(mm::ThreadData&)> safePointAction = nullptr;
 
 class SafePointSignpostInterval : private Pinned {
 public:
-    explicit SafePointSignpostInterval(mm::ThreadData& threadData) noexcept : id_(os_signpost_id_make_with_pointer(logObject, &threadData)) {
+    explicit SafePointSignpostInterval(mm::ThreadData& threadData) noexcept :
+        id_(os_signpost_id_make_with_pointer(logObject, &threadData)) {
         os_signpost_interval_begin(logObject, id_, SAFEPOINT_SIGNPOST_NAME, "thread id: %d", threadData.threadId());
     }
 
-    ~SafePointSignpostInterval() {
-        os_signpost_interval_end(logObject, id_, SAFEPOINT_SIGNPOST_NAME);
-    }
+    ~SafePointSignpostInterval() { os_signpost_interval_end(logObject, id_, SAFEPOINT_SIGNPOST_NAME); }
 
 private:
     static os_log_t logObject;
@@ -65,26 +86,6 @@ public:
 void safePointActionImpl(mm::ThreadData& threadData) noexcept {
     static thread_local bool recursion = false;
     RuntimeAssert(!recursion, "Recursive safepoint");
-
-    //只加载running线程寄存器， stack在collectRootForThread统一处理
-    if (mm::GlobalData::Instance().gc().isConservativeCompactOn()) {
-        std::lock_guard<std::mutex> lock(mm::GlobalData::Instance().mutexStackObjectRegistry);
-#ifdef KONAN_OHOS
-        //读取栈顶/栈底
-        pthread_attr_t attr;
-        void* stack_addr;
-        size_t stack_size;
-        memset(&attr, 0, sizeof(pthread_attr_t));
-        pthread_getattr_np(pthread_self(), &attr);
-        pthread_attr_getstack(&attr, &stack_addr, &stack_size);
-        pthread_attr_destroy(&attr);
-
-        threadData.setStackTop(reinterpret_cast<uintptr_t>(stack_addr));
-        threadData.setStackBottom(threadData.getStackTop() + stack_size);
-#endif
-        mm::GlobalData::Instance().getStackObjectRegistry().addRegistersARM64();
-    }
-
     AutoReset guard(&recursion, true);
 
     std::optional<SafePointSignpostInterval> signpost;
@@ -97,6 +98,8 @@ void safePointActionImpl(mm::ThreadData& threadData) noexcept {
 }
 
 ALWAYS_INLINE void slowPathImpl(mm::ThreadData& threadData) noexcept {
+    assertNotCRT(); // NOTE: When CRT is enabled this function should not be called.
+
     // reread an action to avoid register pollution outside the function
     auto action = safePointAction.load(std::memory_order_seq_cst);
     if (action != nullptr) {
@@ -146,17 +149,60 @@ mm::SafePointActivator::~SafePointActivator() {
     }
 }
 
-ALWAYS_INLINE void mm::safePoint(std::memory_order fastPathOrder) noexcept {
+ALWAYS_INLINE void mm::safePoint(bool needSavedFrame, std::memory_order fastPathOrder) noexcept {
     AssertThreadState(ThreadState::kRunnable);
-    auto action = safePointAction.load(fastPathOrder);
-    if (__builtin_expect(action != nullptr, false)) {
-        slowPath();
-    }
+    checkUseCRT<CheckMode::Fast>([&] {
+#ifdef ENABLE_GC_FASTPATH
+        uintptr_t tls;
+        FixedRegToLocalVar(tls);
+        auto mutatorPtr = reinterpret_cast<common::MutatorBase**>(tls + common::TLS_MUTATOR_OFF);
+        uint32_t IsSafePointActive = *reinterpret_cast<uint32_t*>(*mutatorPtr);
+        if (UNLIKELY(IsSafePointActive)){
+            if (needSavedFrame) {
+                SaveStackFrameK2RSafePoint();
+            }
+            SafePointSlowPath(*mutatorPtr);
+            if (needSavedFrame) {
+                RestoreStackFrameK2RSafePoint();
+            }
+        }
+#else
+        auto* threadData = mm::ThreadRegistry::Instance().CurrentThreadData();
+        // avoid use `common::ThreadLocal::GetThreadLocalData` if CRT dynamic link
+        void* tls = common::LoadCachedCRTTLS(threadData->allocator().impl());
+        if (UNLIKELY(common::IsSafePointActive(tls))) {
+            if (needSavedFrame) {
+                SaveStackFrameK2RSafePoint();
+            }
+            SafePointSlowPath(threadData->GetThreadHolder()->GetMutator());
+            if (needSavedFrame) {
+                RestoreStackFrameK2RSafePoint();
+            }
+        }
+#endif
+
+    }, [&] {
+        auto action = safePointAction.load(fastPathOrder);
+
+        if (__builtin_expect(action != nullptr, false)) {
+            if (needSavedFrame) {
+                SaveStackFrameK2RSafePoint();
+            }
+            slowPath();
+            if (needSavedFrame) {
+                RestoreStackFrameK2RSafePoint();
+            }
+        }
+    });
 }
 
+// When calling safepoint with threadData, one must not use the TLS information instead because TLS might already be freed.
 ALWAYS_INLINE void mm::safePoint(mm::ThreadData& threadData, std::memory_order fastPathOrder) noexcept {
+    assertNotCRT();
+
     AssertThreadState(&threadData, ThreadState::kRunnable);
     auto action = safePointAction.load(fastPathOrder);
+
     if (__builtin_expect(action != nullptr, false)) {
         slowPath(threadData);
     }

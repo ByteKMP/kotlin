@@ -14,7 +14,6 @@ public actual open class CancellationException : IllegalStateException {
     public actual constructor() : super()
     public actual constructor(message: String?) : super(message)
     public constructor(message: String?, cause: Throwable?) : super(message, cause)
-
     public constructor(cause: Throwable?) : super(cause)
 
     override fun getCustomStackTrace(): NativePtrArray {
@@ -23,4 +22,5 @@ public actual open class CancellationException : IllegalStateException {
 }
 
 @GCUnsafeCall("Kotlin_getEmptyStackTrace")
+// @kotlin.native.internal.escapeAnalysis.Escapes.Nothing
 private external fun getEmptyStackTrace(): NativePtrArray

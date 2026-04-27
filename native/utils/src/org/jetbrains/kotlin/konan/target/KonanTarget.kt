@@ -41,7 +41,7 @@ sealed class KonanTarget(override val name: String, val family: Family, val arch
 
     object LINUX_ARM32_HFP : KonanTarget("linux_arm32_hfp", Family.LINUX, Architecture.ARM32)
 
-    object OHOS_ARM64: KonanTarget("ohos_arm64", Family.OHOS, Architecture.ARM64)
+    object OHOS_ARM64 : KonanTarget("ohos_arm64", Family.OHOS, Architecture.ARM64)
 
     /**
      * Removed targets. References are left just to provide a readable diagnostic message (as opposed to

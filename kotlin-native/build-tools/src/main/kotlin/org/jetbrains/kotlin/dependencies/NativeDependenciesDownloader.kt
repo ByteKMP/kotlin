@@ -43,9 +43,6 @@ abstract class NativeDependenciesDownloader : DefaultTask() {
     @get:Internal
     abstract val repositoryURL: Property<String>
 
-    @get:Internal
-    abstract val bytedanceRepositoryURL: Property<String>
-
     private val platformManager = project.extensions.getByType<PlatformManager>()
 
     @TaskAction
@@ -57,7 +54,6 @@ abstract class NativeDependenciesDownloader : DefaultTask() {
                         dependenciesDirectory.asFile.get(),
                         loader,
                         repositoryURL.get(),
-                        bytedanceDependenciesUrl = bytedanceRepositoryURL.get(),
                         keepUnstable = false) { url, currentBytes, totalBytes ->
                     // TODO: Consider using logger.
                     print("\nDownloading dependency for ${target.get()}: $url (${currentBytes}/${totalBytes}). ")

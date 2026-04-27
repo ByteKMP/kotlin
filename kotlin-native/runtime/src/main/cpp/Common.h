@@ -43,8 +43,6 @@
 #endif
 #define NO_INLINE __attribute__((noinline))
 
-#define PERFORMANCE_INLINE __attribute__((annotate("performance_inline")))
-
 #define OPTNONE __attribute__((optnone))
 
 #define THREAD_LOCAL_VARIABLE __thread
@@ -53,6 +51,12 @@
 
 #if KONAN_OBJC_INTEROP
 #define KONAN_TYPE_INFO_HAS_WRITABLE_PART 1
+#endif
+
+#ifndef KONAN_COMPILER_INTERFACE
+#define AS1
+#else
+#define AS1 __attribute__((address_space(1)))
 #endif
 
 

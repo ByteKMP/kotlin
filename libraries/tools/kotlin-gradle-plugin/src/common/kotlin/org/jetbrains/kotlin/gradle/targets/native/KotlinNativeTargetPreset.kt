@@ -12,8 +12,6 @@ import org.gradle.api.Project
 import org.jetbrains.kotlin.gradle.DeprecatedTargetPresetApi
 import org.jetbrains.kotlin.gradle.internal.properties.nativeProperties
 import org.jetbrains.kotlin.gradle.plugin.*
-import org.jetbrains.kotlin.gradle.plugin.PropertiesProvider.Companion.kotlinPropertiesProvider
-import org.jetbrains.kotlin.gradle.targets.android.KotlinAndroidTargetWithoutTest
 import org.jetbrains.kotlin.gradle.targets.android.internal.InternalKotlinTargetPreset
 import org.jetbrains.kotlin.gradle.targets.native.internal.*
 import org.jetbrains.kotlin.gradle.utils.SingleActionPerProject
@@ -87,9 +85,7 @@ open class KotlinNativeTargetPreset(name: String, project: Project, konanTarget:
         KotlinNativeTargetConfigurator()
 
     override fun instantiateTarget(name: String): KotlinNativeTarget {
-        val ignoreTest = project.kotlinPropertiesProvider.ignoreTestComponents
-        val targetClass = if (ignoreTest) KotlinNativeTargetWithoutTests::class.java else KotlinNativeTarget::class.java
-        return project.objects.newInstance(targetClass, project, konanTarget)
+        return project.objects.newInstance(KotlinNativeTarget::class.java, project, konanTarget)
     }
 }
 

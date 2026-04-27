@@ -12,8 +12,6 @@
 #include <llvm/Transforms/ObjCARC.h>
 #include <llvm/Transforms/Utils/Cloning.h>
 #include <llvm/Transforms/Instrumentation/ThreadSanitizer.h>
-#include <llvm/Transforms/Instrumentation/AddressSanitizer.h>
-#include <llvm/Transforms/Instrumentation/HWAddressSanitizer.h>
 #include <llvm/Support/Timer.h>
 
 using namespace llvm;
@@ -40,6 +38,12 @@ void LLVMKotlinInitializeTargets() {
     INIT_LLVM_TARGET(Mips)
     INIT_LLVM_TARGET(X86)
     INIT_LLVM_TARGET(WebAssembly)
+#elif KONAN_OHOS
+    INIT_LLVM_TARGET(AArch64)
+    INIT_LLVM_TARGET(ARM)
+    INIT_LLVM_TARGET(Mips)
+    INIT_LLVM_TARGET(X86)
+    INIT_LLVM_TARGET(WebAssembly)
 #elif KONAN_WINDOWS
     INIT_LLVM_TARGET(AArch64)
     INIT_LLVM_TARGET(ARM)
@@ -61,15 +65,6 @@ int LLVMInlineCall(LLVMValueRef call) {
 
 void LLVMAddThreadSanitizerPass(LLVMPassManagerRef PM) {
   unwrap(PM)->add(createThreadSanitizerLegacyPassPass());
-}
-
-void LLVMAddAddressSanitizerPass(LLVMPassManagerRef PM) {
-  unwrap(PM)->add(createAddressSanitizerFunctionPass());
-  unwrap(PM)->add(createModuleAddressSanitizerLegacyPassPass());
-}
-
-void LLVMAddHWAddressSanitizerPass(LLVMPassManagerRef PM) {
-  unwrap(PM)->add(createHWAddressSanitizerLegacyPassPass());
 }
 
 void LLVMSetTimePasses(int enabled) {
