@@ -75,3 +75,9 @@ public inline operator fun kotlin.String?.plus(other: kotlin.Any?): kotlin.Strin
 
 
 public inline fun Any?.toString(): String = this?.toString() ?: "null"
+
+@GCUnsafeCall("Kotlin_String_FromNapiValue")
+public external fun StringFromNapiValue(env: NativePtr, value: NativePtr): String
+
+@GCUnsafeCall("Kotlin_String_NoCopyToNapiValue")
+public external fun StringToNapiValue(env: NativePtr, value: String): NativePtr

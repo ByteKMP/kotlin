@@ -19,6 +19,9 @@
 #include <atomic>
 #include <cstdlib>
 #include <thread>
+#ifdef KONAN_OHOS
+#include "ArkTSInit.h"
+#endif
 
 using namespace kotlin;
 
@@ -172,6 +175,9 @@ bool kotlin::initializeGlobalRuntimeIfNeeded() noexcept {
     initGlobalMemory();
 #if KONAN_OBJC_INTEROP
     Kotlin_ObjCExport_initialize();
+#endif
+#ifdef KONAN_OHOS
+    Kotlin_ArkTS_initialize();
 #endif
     return true;
 }
